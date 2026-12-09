@@ -16,6 +16,12 @@ public final class IosNotificationCenterHooks {
     private IosNotificationCenterHooks() {}
 
     public static void install(ClassLoader loader) {
+        // Everything here belongs to the iOS-style notification center and the hosted clock, and
+        // the install deoptimizes shade stacking, blur and clock methods that run on every shade
+        // animation and every lock-screen frame. With the feature off that is pure cost for a
+        // user who never touches it, and the settings page already recommends restarting System UI
+        // after changing this page, so skip the install instead of paying it at boot.
+        if (!ShadeLayer.iosEnabled()) return;
         IosShadeBackdropBlur.install(loader);
         try {
             IosNotificationAnimationHooks.deoptimize(Xp.findClass(

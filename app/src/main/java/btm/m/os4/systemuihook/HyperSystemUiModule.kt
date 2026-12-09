@@ -435,6 +435,17 @@ class HyperSystemUiModule : XposedModule() {
         deoptimize(member)
     }.let { hook(member) }
 
+    /**
+     * [hookDeoptimized] for hot draw/layout methods, but only when the caller's feature is on.
+     *
+     * A deoptimized method runs in the interpreter until ART finds it hot enough to recompile, and
+     * a clock that only draws once a minute never does. The hook is installed either way, so a
+     * switch that is turned on later keeps working; users who leave it off just keep the compiled
+     * method.
+     */
+    internal fun hookHotWhen(member: java.lang.reflect.Executable, deoptimize: Boolean) =
+        if (deoptimize) hookDeoptimized(member) else hook(member)
+
     // Reference: REAREye RearScreenActivityWhitelistModule / ExternalDisplayLaunchUnlockModule.
     // This new feature is dispatched only by package `system`, independently of the existing
     // onSystemServerStarting/installFrameworkHooks lifecycle. Do not add android dispatch.
@@ -442,6 +453,10 @@ class HyperSystemUiModule : XposedModule() {
 
     private fun installRearActivityPolicyHooks(loader: ClassLoader, prefs: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.FRAMEWORK)) return
+        // The interceptor below is a pass-through unless this switch is on, but the deopt it does
+        // applies to the ActivityStarter policy that every app launch evaluates. Framework features
+        // need a soft reboot, so do not install it at all while the switch is off.
+        if (!prefs.isRearMiniPlayerAllowAllActivities()) return
         val miuiLoader = resolveMiuiServicesLoader(loader) ?: loader
         fun install(method: Method, onlyDisplayOne: Boolean = false) {
             if (method in rearActivityPolicyMethods) return
@@ -498,7 +513,12 @@ class HyperSystemUiModule : XposedModule() {
         }
 
         // ---- Small window ----
+        // Every group below deoptimizes a method that runs on ordinary window/app operations, so
+        // installing it for a switch that is off costs every app on the device. Framework
+        // features already require a soft reboot (see the Settings page), so skip the install
+        // entirely instead of paying an interpreted hot method plus a hook dispatch per call.
         runCatching {
+            if (!on { it.multipleFreeform }) return@runCatching
             val cls = loadFrameworkClass(loader, miuiLoader, "com.android.server.wm.MiuiFreeFormStackDisplayStrategy")
                 ?: return@runCatching
             cls.declaredMethods.filter {
@@ -512,6 +532,7 @@ class HyperSystemUiModule : XposedModule() {
             }
         }
         runCatching {
+            if (!on { it.multipleFreeform }) return@runCatching
             // getMaxMiuiFreeFormStackCount is private and gets inlined, so its calls never reach the
             // hook above. It simply returns mDefaultMaxFreeformCount, which is a plain field set to 2
             // and never written again - raising it in the constructor is what actually lifts the cap.
@@ -532,6 +553,7 @@ class HyperSystemUiModule : XposedModule() {
             }
         }
         runCatching {
+            if (!on { it.multipleFreeform }) return@runCatching
             // The instance already exists before the hooks are installed, so the constructor hook
             // never fires. This method runs on every freeform task add and is the reliable trigger.
             // Note the typo in the real name: onMiuiFreeFormStasckAdded, not StackAdded.
@@ -551,6 +573,7 @@ class HyperSystemUiModule : XposedModule() {
             }
         }
         runCatching {
+            if (!on { it.forceFreeform }) return@runCatching
             val cls = loader.loadClass("android.app.ActivityTaskManager")
             cls.declaredMethods.filter { it.name == "supportsSplitScreen" }.forEach { method ->
                 hookDeoptimized(method)
@@ -560,6 +583,7 @@ class HyperSystemUiModule : XposedModule() {
             }
         }
         runCatching {
+            if (!on { it.forceFreeform }) return@runCatching
             val cls = loadFrameworkClass(loader, miuiLoader, "com.android.server.wm.Task")
                 ?: return@runCatching
             cls.declaredMethods.filter { it.name == "isResizeable" }.forEach { method ->
@@ -572,6 +596,7 @@ class HyperSystemUiModule : XposedModule() {
         // The framework checks these lists before it reaches Task.isResizeable().  Clear both
         // static lists and their cloud-backed accessors, matching HyperCeiler's rule.
         runCatching {
+            if (!on { it.forceFreeform }) return@runCatching
             val cls = loadFrameworkClass(loader, miuiLoader, "android.util.MiuiMultiWindowAdapter")
                 ?: return@runCatching
             listOf(
@@ -605,6 +630,7 @@ class HyperSystemUiModule : XposedModule() {
             }
         }
         runCatching {
+            if (!on { it.forceFreeform }) return@runCatching
             val cls = loadFrameworkClass(loader, miuiLoader, "android.util.MiuiMultiWindowUtils")
                 ?: return@runCatching
             listOf("isForceResizeable", "supportFreeform").forEach { methodName ->
@@ -617,6 +643,7 @@ class HyperSystemUiModule : XposedModule() {
             }
         }
         runCatching {
+            if (!on { it.forceFreeform }) return@runCatching
             val cls = loader.loadClass("com.android.server.wm.ActivityTaskManagerService")
             cls.declaredMethods.filter { it.name == "retrieveSettings" }.forEach { method ->
                 hookDeoptimized(method)
@@ -636,6 +663,7 @@ class HyperSystemUiModule : XposedModule() {
             }
         }
         runCatching {
+            if (!on { it.forceFreeform }) return@runCatching
             val cls = loader.loadClass("com.android.server.wm.WindowManagerService\$SettingsObserver")
             cls.declaredMethods.filter { it.name == "updateDevEnableNonResizableMultiWindow" }.forEach { method ->
                 hookDeoptimized(method)
@@ -645,6 +673,7 @@ class HyperSystemUiModule : XposedModule() {
             }
         }
         runCatching {
+            if (!on { it.freeformBackground }) return@runCatching
             val cls = loadFrameworkClass(loader, miuiLoader, "com.android.server.wm.MiuiFreeFormGestureController")
                 ?: return@runCatching
             val target = cls.declaredMethods.firstOrNull { it.name == "needForegroundPin" && it.parameterCount == 1 }
@@ -659,6 +688,7 @@ class HyperSystemUiModule : XposedModule() {
 
         // ---- Volume ----
         runCatching {
+            if (on { it.volumeSafeMode == VOLUME_SAFE_DEFAULT }) return@runCatching
             // SoundDoseHelperStub is an interface resolved through MiuiStubUtil, so hook the consumer.
             val cls = loadFrameworkClass(loader, miuiLoader, "com.android.server.audio.SoundDoseHelper")
                 ?: return@runCatching
@@ -677,6 +707,7 @@ class HyperSystemUiModule : XposedModule() {
                 }
         }
         runCatching {
+            if (on { it.volumeSafeMode == VOLUME_SAFE_DEFAULT }) return@runCatching
             // SoundDoseHelper delegates the platform limit to this MIUI implementation during
             // initialization and whenever the safe-volume policy is refreshed.  Hooking only the
             // consumer below leaves the cached MIUI value unchanged, so the warning immediately
@@ -699,6 +730,7 @@ class HyperSystemUiModule : XposedModule() {
             }
         }
         runCatching {
+            if (!on { it.volumeInstant }) return@runCatching
             val cls = loader.loadClass("com.android.server.audio.AudioService\$VolumeController")
             val target = cls.declaredMethods.firstOrNull { it.name == "suppressAdjustment" && it.parameterCount == 3 }
                 ?: return@runCatching
@@ -725,6 +757,7 @@ class HyperSystemUiModule : XposedModule() {
 
         // ---- Features ----
         runCatching {
+            if (!on { it.forceDarkAllApps }) return@runCatching
             val cls = loadFrameworkClass(loader, miuiLoader, "com.android.server.ForceDarkAppListManager")
                 ?: return@runCatching
             val buildCls = loadFrameworkClass(loader, miuiLoader, "miui.os.Build")
@@ -759,6 +792,7 @@ class HyperSystemUiModule : XposedModule() {
             }
         }
         runCatching {
+            if (!on { it.recentsVisibility }) return@runCatching
             val cls = loader.loadClass("android.content.Intent")
             cls.declaredMethods.filter { it.name == "setFlags" && it.parameterCount == 1 }.forEach { method ->
                 hookDeoptimized(method)
@@ -775,6 +809,7 @@ class HyperSystemUiModule : XposedModule() {
             }
         }
         runCatching {
+            if (!on { it.nativeInstaller }) return@runCatching
             val cls = loadFrameworkClass(loader, miuiLoader, "com.android.server.pm.PackageManagerServiceImpl")
                 ?: return@runCatching
             // isCTS alone is not enough: the installer only takes the stock path while the caller is
@@ -807,6 +842,7 @@ class HyperSystemUiModule : XposedModule() {
                 }
         }
         runCatching {
+            if (!on { it.disablePin72h }) return@runCatching
             val cls = loader.loadClass("com.android.server.locksettings.LockSettingsStrongAuth")
             val target = cls.declaredMethods.firstOrNull { it.name == "rescheduleStrongAuthTimeoutAlarm" }
                 ?: return@runCatching
@@ -817,9 +853,15 @@ class HyperSystemUiModule : XposedModule() {
         }
 
         // ---- Screenshot ----
+        // The screenshot groups deoptimize methods that run on ordinary window/app operations
+        // (relayoutWindow, createSurfaceLocked, Intent creation, the WindowState lambda set), so a
+        // user who never enables these switches still pays for it on every window relayout and every
+        // app launch. Framework settings already need a soft reboot, so keep the compiled copies
+        // until one of the two screenshot features is actually enabled.
+        val screenshotFeatureEnabled = on { it.quickScreenshot } || on { it.screenshotAnywhere }
         // These methods are commonly inlined by ART before the first screenshot is taken.  Drop
         // the compiled copies so the hooks below are reached, matching HyperCeiler's approach.
-        runCatching {
+        if (screenshotFeatureEnabled) runCatching {
             listOf(
                 "com.android.server.wm.WindowStateAnimator" to listOf("createSurfaceLocked"),
                 "com.android.server.wm.WindowManagerService" to listOf("relayoutWindow"),
@@ -844,6 +886,7 @@ class HyperSystemUiModule : XposedModule() {
             }
         }
         runCatching {
+            if (!on { it.quickScreenshot }) return@runCatching
             // Moved out of PhoneWindowManager into KeyGestureController on this platform.
             val cls = loader.loadClass("com.android.server.input.KeyGestureController")
             val target = cls.declaredMethods.firstOrNull {
@@ -855,6 +898,7 @@ class HyperSystemUiModule : XposedModule() {
                 .intercept { chain -> if (on { it.quickScreenshot }) 0L else chain.proceed() }
         }
         runCatching {
+            if (!on { it.screenshotAnywhere }) return@runCatching
             val cls = loader.loadClass("com.android.server.wm.WindowState")
             val target = cls.declaredMethods.firstOrNull { it.name == "isSecureLocked" && it.parameterCount == 0 }
                 ?: return@runCatching
@@ -878,6 +922,7 @@ class HyperSystemUiModule : XposedModule() {
         // HyperOS adds a MIUI policy gate before ScreenCaptureInternal is reached.  Clearing the
         // secure bit alone therefore still returns error code 2 from WindowManagerService.
         runCatching {
+            if (!on { it.screenshotAnywhere }) return@runCatching
             val cls = loadFrameworkClass(loader, miuiLoader, "com.android.server.wm.WindowManagerServiceImpl")
                 ?: return@runCatching
             cls.declaredMethods.filter { it.name == "notAllowCaptureDisplay" }.forEach { method ->
@@ -890,6 +935,7 @@ class HyperSystemUiModule : XposedModule() {
         // Match HyperCeiler's companion hooks so apps cannot re-enable the capture policy through
         // screen-capture observer registration while this switch is enabled.
         runCatching {
+            if (!on { it.screenshotAnywhere }) return@runCatching
             val cls = loader.loadClass("com.android.server.wm.ActivityTaskManagerService")
             cls.declaredMethods.filter { it.name == "registerScreenCaptureObserver" }.forEach { method ->
                 hookDeoptimized(method)
@@ -899,6 +945,7 @@ class HyperSystemUiModule : XposedModule() {
             }
         }
         runCatching {
+            if (!on { it.screenshotAnywhere }) return@runCatching
             val cls = loader.loadClass("com.android.server.wm.WindowManagerService")
             cls.declaredMethods.filter { it.name == "registerScreenRecordingCallback" }.forEach { method ->
                 hookDeoptimized(method)
@@ -911,6 +958,7 @@ class HyperSystemUiModule : XposedModule() {
         // through SystemServiceManager with its own class loader. Install it both when already
         // visible and when the service loader is asked for the class later.
         runCatching {
+            if (!on { it.disableDeviceNameCheck }) return@runCatching
             val hookWifiUtils: (ClassLoader) -> Unit = { wifiLoader ->
                 runCatching {
                     val cls = wifiLoader.loadClass("com.android.server.wifi.Utils")
@@ -946,6 +994,7 @@ class HyperSystemUiModule : XposedModule() {
                 }
         }
         runCatching {
+            if (!on { it.screenshotAnywhere }) return@runCatching
             // Clearing isSecureLocked only drops the surface flag; the capture path still filters
             // protected content, so relax the secure-content policy as well.  Android 15/16 use
             // ScreenCaptureInternal while older builds expose the same natives on ScreenCapture.
@@ -983,6 +1032,7 @@ class HyperSystemUiModule : XposedModule() {
             }
         }
         runCatching {
+            if (!on { it.screenshotAnywhere }) return@runCatching
             val cls = loader.loadClass("com.android.server.display.DisplayControl")
             cls.declaredMethods.filter { it.name == "createVirtualDisplay" }.forEach { method ->
                 hookDeoptimized(method)
@@ -997,6 +1047,7 @@ class HyperSystemUiModule : XposedModule() {
             }
         }
         runCatching {
+            if (!on { it.screenshotAnywhere }) return@runCatching
             val cls = loader.loadClass("com.android.server.display.VirtualDisplayAdapter")
             cls.declaredMethods.filter { it.name == "createVirtualDisplayLocked" }.forEach { method ->
                 hookDeoptimized(method)
@@ -3110,6 +3161,10 @@ class HyperSystemUiModule : XposedModule() {
 
     private fun installSoftGlassThemeClassLoadGuard(preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.GLASS)) return
+        // This guard only exists to catch ThemeUtils loading for the keep-soft-glass theme
+        // switch, and every hook it installs is gated on the same switch. While that switch is
+        // off it would be one more intercept on ClassLoader.loadClass for the whole process.
+        if (!preferences.getBoolean(KEY_KEEP_SOFT_GLASS_AFTER_GLOBAL_THEME, false)) return
         runCatching {
             hook(ClassLoader::class.java.getMethod("loadClass", String::class.java))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
@@ -3261,6 +3316,20 @@ class HyperSystemUiModule : XposedModule() {
         }
     }
 
+    /**
+     * The setVisibility hook only exists for switches that hide or rewrite status-bar views.
+     * With all of them off the body always passed through, so do not install it at all.
+     */
+    private fun statusBarVisibilityHookNeeded(preferences: SharedPreferences): Boolean =
+        preferences.getBoolean(KEY_HIDE_CONTROL_CENTER_EDIT_BUTTON, false) ||
+            preferences.getBoolean(KEY_HIDE_NOTIFICATION_MINI_WINDOW_BAR, false) ||
+            preferences.getBoolean(KEY_HIDE_STATUS_BAR_WIFI_STANDARD, false) ||
+            preferences.getBoolean(KEY_HIDE_STATUS_BAR_NETWORK_ACTIVITY, false) ||
+            preferences.getBoolean(KEY_HIDE_STATUS_BAR_CLOCK_TEXT, false) ||
+            preferences.getBoolean(KEY_STACKED_MOBILE_SIGNAL_ENABLED, false) ||
+            preferences.getInt(KEY_MOBILE_SIGNAL_HIDE_MODE, 0) != 0 ||
+            preferences.getInt(KEY_MOBILE_NETWORK_TYPE_MODE, 0) != 0
+
     private fun installStatusBarVisibilityHook(
         classLoader: ClassLoader,
         preferences: SharedPreferences,
@@ -3270,7 +3339,13 @@ class HyperSystemUiModule : XposedModule() {
         val notificationsAllowed = ModuleSafetyRuntime.allows(SafetySection.NOTIFICATIONS)
         if (!statusAllowed && !controlAllowed && !notificationsAllowed) return
         runCatching {
-            hook(View::class.java.getMethod("setVisibility", Int::class.javaPrimitiveType))
+            // View.setVisibility is one of the most frequently called methods in SystemUI, and
+            // this hook's body (resource-name lookup plus the stacked-signal check under a lock)
+            // ran even when every switch below was off. The page that owns these switches
+            // already asks for a SystemUI restart, so only pay for the hook while one is on.
+            if (statusBarVisibilityHookNeeded(preferences)) hook(
+                View::class.java.getMethod("setVisibility", Int::class.javaPrimitiveType),
+            )
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("status-bar:visibility")
                 .intercept { chain ->
@@ -3324,7 +3399,8 @@ class HyperSystemUiModule : XposedModule() {
             // Some SystemUI builds leave the customize button visible without calling
             // setVisibility after inflation. Apply the setting when the view enters a
             // window as a second, lifecycle-level guard.
-            if (controlAllowed) hook(View::class.java.getDeclaredMethod("onAttachedToWindow"))
+            if (controlAllowed && preferences.getBoolean(KEY_HIDE_CONTROL_CENTER_EDIT_BUTTON, false))
+                hook(View::class.java.getDeclaredMethod("onAttachedToWindow"))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("control-center:hide-edit-button-attach")
                 .intercept { chain ->
@@ -3910,12 +3986,8 @@ class HyperSystemUiModule : XposedModule() {
                         }
                     }
                 }
-                if (loadedClass.name in setOf(
-                        GLOBAL_ACTIONS_PLUGIN_CLASS,
-                        GLOBAL_ACTIONS_COMPONENT_CLASS,
-                        GLOBAL_ACTIONS_IMPL_CLASS,
-                        COMMAND_QUEUE_CLASS,
-                    ) && !globalActionsHookedClasses.contains(loadedClass.name)
+                if (loadedClass.name in GLOBAL_ACTIONS_DISCOVERY_CLASSES &&
+                    !globalActionsHookedClasses.contains(loadedClass.name)
                 ) {
                     loadedClass.classLoader?.let { pluginClassLoader ->
                         installGlobalActionsHook(pluginClassLoader, loadedClass)
@@ -4750,7 +4822,7 @@ class HyperSystemUiModule : XposedModule() {
             val method = classLoader.loadClass(CLOCK_BEAN_CLASS)
                 .getDeclaredMethod(CLOCK_BEAN_IS_COLON_SHOW_METHOD)
                 .apply { isAccessible = true }
-            hookDeoptimized(method)
+            hookHotWhen(method, preferences.getBoolean(KEY_LOCKSCREEN_CLOCK_COLON_FORCE_VISIBLE, false))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("lockscreen-clock-colon:$scope")
                 .intercept { chain ->
@@ -4878,7 +4950,7 @@ class HyperSystemUiModule : XposedModule() {
             check(computeMethods.isNotEmpty()) { "No AllInOneUtil.computeForScreen method found" }
             computeMethods.forEachIndexed { index, method ->
                 method.isAccessible = true
-                hookDeoptimized(method)
+                hookHotWhen(method, preferences.getBoolean(KEY_LOCKSCREEN_BIG_CLOCK_WIDTH_LIMIT_REMOVED, false))
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .setId("lockscreen-big-clock-compute:$scope:$index")
                     .intercept { chain ->
@@ -4970,18 +5042,18 @@ class HyperSystemUiModule : XposedModule() {
             val method = baseClass
                 .getDeclaredMethod("setClockViewRect", Rect::class.java)
                 .apply { isAccessible = true }
-            hookDeoptimized(method)
+            hookHotWhen(method, LockscreenClockLiveSettings.horizontalEnabled(null, preferences))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("lockscreen-clock-horizontal-rect:$scope")
                 .intercept { chain ->
                     val clock = chain.thisObject as? View ?: return@intercept chain.proceed()
                     val sourceRect = chain.getArg(0) as? Rect ?: return@intercept chain.proceed()
                     val rect = Rect(sourceRect)
-                    val offset = if (readLockscreenClockHorizontalEnabled(clock.context, preferences) &&
+                    val offset = if (LockscreenClockLiveSettings.horizontalEnabled(clock.context, preferences) &&
                         !notificationField.getBoolean(clock)
                     ) {
                         clockHorizontalLiveOffsets[clock]
-                            ?: readLockscreenClockHorizontalOffset(clock.context)
+                            ?: LockscreenClockLiveSettings.horizontalOffset(clock.context)
                     } else 0f
                     synchronized(clockHorizontalRectOffsets) {
                         val previous = clockHorizontalRectOffsets[clock]
@@ -10920,7 +10992,12 @@ class HyperSystemUiModule : XposedModule() {
                 loadedClass
             }
 
-        if (ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) hook(View::class.java.getMethod("setBackground", Drawable::class.java))
+        // Every view that sets a background passes here. When the radius feature is off the
+        // body always returned early, so do not install the hook at all; the size page that
+        // turns it on already asks for a SystemUI restart.
+        if (ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER) &&
+            ControlCenterRadiusPreferences.read(preferences).enabled
+        ) hook(View::class.java.getMethod("setBackground", Drawable::class.java))
             .setExceptionMode(ExceptionMode.PROTECTIVE)
             .setId("slider-background-radius")
             .intercept { chain ->
@@ -12086,6 +12163,7 @@ class HyperSystemUiModule : XposedModule() {
         ?: original
 
     private fun replacementDp(name: String?, originalDp: Float, preferences: SharedPreferences): Float? {
+        if (name == null || name !in overriddenDimensionNames) return null
         val section = when (name) {
             "big_island_min_width", "small_island_width", "island_space" -> SafetySection.ISLAND
             "notification_item_bg_radius" -> SafetySection.NOTIFICATIONS
@@ -12185,9 +12263,37 @@ class HyperSystemUiModule : XposedModule() {
         }
     }
 
-    private fun Resources.entryName(resourceId: Int): String? = runCatching {
-        getResourceEntryName(resourceId)
-    }.getOrNull()
+    /** The only entry names that can produce a replacement; every other dimension lookup must
+     *  return straight away. getDimension* runs all over the process during inflation and layout,
+     *  so paying the per-setting preference reads for a name nothing overrides is pure overhead. */
+    private val overriddenDimensionNames = setOf(
+        "miui_volume_column_width", "flip_tiny_miui_volume_column_width", "o3_miui_ringer_btn_width",
+        "miui_volume_column_height", "flip_tiny_miui_volume_column_height",
+        "o3_miui_volume_radius", "o3_miui_tiny_volume_radius", "miui_volume_bg_radius",
+        "o3_miui_volume_bg_radius", "miui_volume_bg_radius_expanded", "miui_volume_blur_bg_radius",
+        "volume_dialog_background_corner_radius", "volume_dialog_background_square_corner_radius",
+        "volume_dialog_background_blur_radius", "volume_dialog_background_surface_blur_radius",
+        "big_island_min_width", "small_island_width", "island_space",
+        "notification_item_bg_radius",
+        "status_bar_clock_size_new", "status_bar_padding_end", "status_bar_padding_start",
+        "status_bar_height", "status_bar_padding_top",
+    )
+
+    private fun Resources.entryName(resourceId: Int): String? {
+        // Resources.getDimension* runs for every layout value in the process, so remember the
+        // native table lookup. Keyed by the Resources instance: two packages loaded in one process
+        // can expose the same numeric id for different names.
+        synchronized(cachedResourceEntryNames) {
+            cachedResourceEntryNames[this]?.get(resourceId)?.let { cached ->
+                return if (cached.isEmpty()) null else cached
+            }
+        }
+        val name = runCatching { getResourceEntryName(resourceId) }.getOrNull().orEmpty()
+        synchronized(cachedResourceEntryNames) {
+            cachedResourceEntryNames.getOrPut(this) { HashMap() }[resourceId] = name
+        }
+        return if (name.isEmpty()) null else name
+    }
 
     private fun dpToPixels(view: View, value: Float): Float =
         value.coerceIn(0f, 60f) * view.resources.displayMetrics.density
@@ -12375,6 +12481,13 @@ class HyperSystemUiModule : XposedModule() {
         private const val GLOBAL_ACTIONS_IMPL_CLASS =
             "com.android.systemui.globalactions.GlobalActionsImpl"
         private const val COMMAND_QUEUE_CLASS = "com.android.systemui.statusbar.CommandQueue"
+        /** Built once: this runs inside the loadClass interceptor for every class SystemUI loads. */
+        private val GLOBAL_ACTIONS_DISCOVERY_CLASSES = setOf(
+            GLOBAL_ACTIONS_PLUGIN_CLASS,
+            GLOBAL_ACTIONS_COMPONENT_CLASS,
+            GLOBAL_ACTIONS_IMPL_CLASS,
+            COMMAND_QUEUE_CLASS,
+        )
         private const val ADD_CONTROL_CENTER_TOP_BUTTONS_KEY = "add_control_center_top_buttons"
         private const val KEY_SHOW_CONTROL_CENTER_TOP_BUTTONS_IN_LANDSCAPE =
             "show_control_center_top_buttons_in_landscape"

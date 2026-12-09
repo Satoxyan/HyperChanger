@@ -471,6 +471,11 @@ internal class NotificationHooks(
     fun installNotificationTextHooks(classLoader: ClassLoader, preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.NOTIFICATIONS)) return
         if (textHooksInstalled) return
+        // These hooks deoptimize every notification wrapper's bind/onContentUpdated and walk the
+        // row's TextViews on each update. Their only output is the text colour / soft-glass
+        // override, so with neither override switched on they are pure per-update cost. The
+        // notification page that owns the switches already restarts SystemUI.
+        if (!isNotificationTextOverrideActive(preferences)) return
         textHooksInstalled = true
         textPreferences = preferences
         textPreferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->

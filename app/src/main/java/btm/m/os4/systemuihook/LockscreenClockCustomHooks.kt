@@ -88,6 +88,7 @@ internal class LockscreenClockCustomHooks(
     @Volatile private var sysUiCropMtimeLoaded: Long = -1L
     @Volatile private var sysUiDepthInteractorRef: WeakReference<Any>? = null
     @Volatile private var sysUiObserverRegistered = false
+    @Volatile private var sysUiContourPathCheckedAt = 0L
     private val activeSystemUiTimeViews = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
 
     // --- AOD editor contour, depth & switch state ---
@@ -108,6 +109,12 @@ internal class LockscreenClockCustomHooks(
     private val reenteringCustomRectLayout = ThreadLocal<Boolean>()
     private val customTimeViewScaleY = Collections.synchronizedMap(WeakHashMap<View, Float>())
     private var themeManagerClockClassLoader: ClassLoader? = null
+    // Reflection lookups happen inside TimeView.onDraw; resolve each member once per process.
+    // Keyed by the Class instance (not the name) so SystemUI and ThemeManager copies of the same
+    // obfuscated class can never share an entry.
+    private val clockFieldCache = java.util.concurrent.ConcurrentHashMap<Class<*>, java.util.concurrent.ConcurrentHashMap<String, Any>>()
+    private val clockMethodCache = java.util.concurrent.ConcurrentHashMap<Class<*>, java.util.concurrent.ConcurrentHashMap<String, Any>>()
+    private val absentMember = Any()
 
     // --- Public entry points ---
 
@@ -1242,7 +1249,12 @@ internal class LockscreenClockCustomHooks(
                 .apply { isAccessible = true }
             val scope = if (renderOnly) "thememanager" else if (isEditor) "aod" else "systemui"
 
-            module.hookDeoptimized(onDraw)
+            // No deoptimization: this is a hot draw method on the lock screen and AOD clock, and
+            // deoptimizing it drops every frame it draws into the interpreter (the same rule
+            // ControlCenterMultiPageHook follows for 120Hz SystemUI methods). onDraw is reached
+            // through View.draw's virtual dispatch, so the hook fires without it - the imported
+            // HyperMusicCover module already hooks the same method with a plain hook.
+            module.hook(onDraw)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("lockscreen-clock-avoidance-draw:$scope")
                 .intercept { chain ->
@@ -1265,7 +1277,7 @@ internal class LockscreenClockCustomHooks(
                         paint.typeface = customFont.first
                     }
 
-                    val avoidEnabled = !renderOnly && readLockscreenClockAvoidanceEnabled(view.context, preferences)
+                    val avoidEnabled = !renderOnly && LockscreenClockLiveSettings.avoidanceEnabled(view.context, preferences)
                     val contour = if (avoidEnabled && isEligibleForAvoidance(view, isEditor)) {
                         if (isEditor) resolveEditorContour(view) else resolveSystemUiContour(view.context)
                     } else null
@@ -2105,13 +2117,20 @@ internal class LockscreenClockCustomHooks(
     }
 
     private fun resolveSystemUiContour(context: Context): SubjectContourProfile? {
-        val current = sysUiContour
-        val candidatePath = resolveCropSubjectPath(context)
-        if (candidatePath != null) {
-            val file = File(candidatePath)
-            val mtime = if (file.isFile) file.lastModified() else -1L
-            if (current == null || sysUiCropPathLoaded != candidatePath || sysUiCropMtimeLoaded != mtime) {
-                scheduleSystemUiContourReload(context, force = false)
+        // The probe reads Settings.Secure and stats the crop file. Doing that inside onDraw is a
+        // synchronous provider round trip per frame, so check at most once a second; the content
+        // observer still reloads immediately when the vendor settings change.
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - sysUiContourPathCheckedAt >= 1000L) {
+            sysUiContourPathCheckedAt = now
+            val current = sysUiContour
+            val candidatePath = resolveCropSubjectPath(context)
+            if (candidatePath != null) {
+                val file = File(candidatePath)
+                val mtime = if (file.isFile) file.lastModified() else -1L
+                if (current == null || sysUiCropPathLoaded != candidatePath || sysUiCropMtimeLoaded != mtime) {
+                    scheduleSystemUiContourReload(context, force = false)
+                }
             }
         }
         return sysUiContour
@@ -2919,11 +2938,23 @@ internal class LockscreenClockCustomHooks(
 
     private fun findClockMethod(type: Class<*>, name: String, vararg parameters: Class<*>): Method? {
         var current: Class<*>? = type
+        val parameterKey = parameters.joinToString(",") { it.name }
         while (current != null && current != Any::class.java) {
             val owner = current
-            val alias = if (owner.classLoader == themeManagerClockClassLoader) themeClockMethods[owner.name]?.get(name) else null
-            val method = runCatching { owner.getDeclaredMethod(alias ?: name, *parameters) }.getOrNull()
-            if (method != null) return method.apply { isAccessible = true }
+            val themeManager = owner.classLoader == themeManagerClockClassLoader
+            val key = name + '#' + parameterKey + '#' + themeManager
+            val perClass = clockMethodCache.getOrPut(owner) {
+                java.util.concurrent.ConcurrentHashMap<String, Any>()
+            }
+            perClass[key]?.let { cached ->
+                return if (cached === absentMember) null else cached as Method
+            }
+            val method = runCatching {
+                val alias = if (themeManager) themeClockMethods[owner.name]?.get(name) else null
+                owner.getDeclaredMethod(alias ?: name, *parameters).apply { isAccessible = true }
+            }.getOrNull()
+            perClass[key] = method ?: absentMember
+            if (method != null) return method
             current = owner.superclass
         }
         return null
@@ -2932,11 +2963,22 @@ internal class LockscreenClockCustomHooks(
     private fun findField(type: Class<*>, name: String): Field? {
         var current: Class<*>? = type
         while (current != null && current != Any::class.java) {
-            runCatching {
-                val alias = if (current.classLoader == themeManagerClockClassLoader) themeClockFields[current.name]?.get(name) else null
-                return current.getDeclaredField(alias ?: name).apply { isAccessible = true }
+            val owner = current
+            val themeManager = owner.classLoader == themeManagerClockClassLoader
+            val key = name + '#' + themeManager
+            val perClass = clockFieldCache.getOrPut(owner) {
+                java.util.concurrent.ConcurrentHashMap<String, Any>()
             }
-            current = current.superclass
+            perClass[key]?.let { cached ->
+                return if (cached === absentMember) null else cached as Field
+            }
+            val field = runCatching {
+                val alias = if (themeManager) themeClockFields[owner.name]?.get(name) else null
+                owner.getDeclaredField(alias ?: name).apply { isAccessible = true }
+            }.getOrNull()
+            perClass[key] = field ?: absentMember
+            if (field != null) return field
+            current = owner.superclass
         }
         return null
     }

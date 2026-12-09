@@ -147,19 +147,27 @@ internal class ControlCenterHooks(
             chain.proceed()
         }
         val pluginInstalled = installPluginTileHook(loader, prefs)
-        module.hook(Resources::class.java.getMethod("getString", Int::class.javaPrimitiveType))
-            .setExceptionMode(ExceptionMode.PROTECTIVE).setId("hyperchanger:custom-tile-stock").intercept { chain ->
-                val value = chain.proceed()
-                val resources = chain.thisObject as? Resources
-                val id = chain.getArg(0) as? Int
-                val name = runCatching { id?.let { resources?.getResourceEntryName(it) } }.getOrNull()
-                if (value is String && name?.contains("quick_settings_tiles_stock") == true) {
-                    value.split(',').map(String::trim).filter(String::isNotEmpty).toMutableList().apply {
-                        if (prefs.getInt(KEY_CONTROL_CENTER_5G_TILE_MODE, 0) != 0 && "custom_5G" !in this) add("custom_5G")
-                        if (prefs.getBoolean(KEY_CONTROL_CENTER_GMS_TILE_ENABLED, false) && "custom_GMS" !in this) add("custom_GMS")
-                    }.joinToString(",")
-                } else value
-            }
+        // Resources.getString runs for every string SystemUI resolves. Only the stock tile
+        // list needs rewriting, so keep the hook (and its resource-name lookup per call) off
+        // while no custom tile is switched on. Both switches are preset/app-side, and a
+        // SystemUI restart is already what applying them asks for.
+        if (prefs.getInt(KEY_CONTROL_CENTER_5G_TILE_MODE, 0) != 0 ||
+            prefs.getBoolean(KEY_CONTROL_CENTER_GMS_TILE_ENABLED, false)
+        ) {
+            module.hook(Resources::class.java.getMethod("getString", Int::class.javaPrimitiveType))
+                .setExceptionMode(ExceptionMode.PROTECTIVE).setId("hyperchanger:custom-tile-stock").intercept { chain ->
+                    val value = chain.proceed()
+                    val resources = chain.thisObject as? Resources
+                    val id = chain.getArg(0) as? Int
+                    val name = runCatching { id?.let { resources?.getResourceEntryName(it) } }.getOrNull()
+                    if (value is String && name?.contains("quick_settings_tiles_stock") == true) {
+                        value.split(',').map(String::trim).filter(String::isNotEmpty).toMutableList().apply {
+                            if (prefs.getInt(KEY_CONTROL_CENTER_5G_TILE_MODE, 0) != 0 && "custom_5G" !in this) add("custom_5G")
+                            if (prefs.getBoolean(KEY_CONTROL_CENTER_GMS_TILE_ENABLED, false) && "custom_GMS" !in this) add("custom_GMS")
+                        }.joinToString(",")
+                    } else value
+                }
+        }
         customTileHookInstalled = true
         if (!pluginInstalled && !customTileRetryScheduled) {
             customTileRetryScheduled = true

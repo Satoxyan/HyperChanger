@@ -219,12 +219,32 @@ internal class StatusBarHooks(
     fun installAdjustmentHooks(classLoader: ClassLoader, preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.STATUS_BAR)) return
         if (statusBarAdjustmentHooksInstalled) return
-        secondsHook.install(classLoader, preferences)
-        installClockSizeRefreshHook(classLoader, preferences)
-        installStatusBarIconSizeHooks(classLoader, preferences)
-        installIconSpacingHooks(classLoader, preferences)
-        installBatteryPercentageHook(classLoader, preferences)
-        installFocusModeStatusBarIconHook(classLoader, preferences)
+        // Every group below is a pass-through while its switch is off, but most of them work by
+        // deoptimizing SystemUI measure/layout/text methods that run on every relayout, so
+        // installing them anyway left those methods in the interpreter for the whole process.
+        // The pages that own these switches already ask for a SystemUI restart, so install a
+        // group only when it has something to do.
+        if (readStatusBarSecondsSettings(preferences).mode != STATUS_BAR_SECONDS_MODE_HIDDEN) {
+            secondsHook.install(classLoader, preferences)
+        }
+        if (preferences.getBoolean("clock_enabled", false)) {
+            installClockSizeRefreshHook(classLoader, preferences)
+        }
+        if (statusBarIconSizeFactor(preferences) != 1f) {
+            installStatusBarIconSizeHooks(classLoader, preferences)
+        }
+        if (readStatusBarIconSpacing(preferences) != 0) {
+            installIconSpacingHooks(classLoader, preferences)
+        }
+        if (preferences.getInt(KEY_STATUS_BAR_BATTERY_PERCENT_MODE, 0) != 0 ||
+            preferences.getInt(KEY_CONTROL_CENTER_BATTERY_PERCENT_MODE, 0) != 0
+        ) {
+            installBatteryPercentageHook(classLoader, preferences)
+        }
+        val focusMode = readControlCenterFocusModeSettings(preferences)
+        if (focusMode.enabled && focusMode.showInStatusBar) {
+            installFocusModeStatusBarIconHook(classLoader, preferences)
+        }
         installAdjustmentPreferenceListener(preferences)
         installImportedIconHooks(preferences)
         statusBarAdjustmentHooksInstalled = true
@@ -667,6 +687,9 @@ internal class StatusBarHooks(
     fun installImportedIconHooks(preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.STATUS_BAR)) return
         if (importedIconHooksInstalled) return
+        // Everything below only ever answers for imported bytes. getDrawable/openRawResource
+        // are hot during inflation, so keep them unhooked while the feature is off.
+        if (!preferences.getBoolean(KEY_STATUS_BAR_ICON_IMPORT_ENABLED, false)) return
         runCatching {
             listOf(
                 Resources::class.java.getMethod("getDrawable", Int::class.javaPrimitiveType),
@@ -818,6 +841,11 @@ internal class StatusBarHooks(
         preferences: SharedPreferences,
     ) {
         if (!ModuleSafetyRuntime.allows(SafetySection.STATUS_BAR)) return
+        // Both jobs of this group hang off a switch: keep the themed battery drawable, or hide
+        // the battery text. With both off the deopt of the battery theme callbacks only costs.
+        if (!preferences.getBoolean(keepThemeKey, false) &&
+            !preferences.getBoolean(hideClockTextKey, false)
+        ) return
         val keepTheme = { preferences.getBoolean(keepThemeKey, false) }
         runCatching {
             val batteryViewClass = classLoader.loadClass(BATTERY_METER_VIEW_CLASS)
@@ -940,6 +968,10 @@ internal class StatusBarHooks(
         preferences: SharedPreferences,
     ) {
         if (!ModuleSafetyRuntime.allows(SafetySection.STATUS_BAR)) return
+        // TextVew.setText is one of the hottest methods SystemUI calls. Hooking every overload
+        // with a deopt (plus a resource-name lookup per call) is only paid for by the battery
+        // text switch; leave the method compiled while that switch is off.
+        if (!preferences.getBoolean(hideClockTextKey, false)) return
         val hideText = { preferences.getBoolean(hideClockTextKey, false) }
 
         // The internal percentage is a TextView on the normal battery layout.  Keep this
@@ -1052,6 +1084,9 @@ internal class StatusBarHooks(
 
     fun installBatteryDrawableHistoryHook(preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.STATUS_BAR)) return
+        // ImageView.setImageDrawable runs for every icon the process sets. The history is only
+        // consulted by the keep-icon-theme switch, so leave the method alone while it is off.
+        if (!preferences.getBoolean(keepThemeKey, false)) return
         runCatching {
             module.hook(ImageView::class.java.getMethod("setImageDrawable", Drawable::class.java))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
@@ -2552,7 +2587,9 @@ internal class StatusBarHooks(
             // A stateful tint can change when SystemUI refreshes the ImageView drawable state,
             // without calling setImageTintList again. Coalescing in the presentation scheduler
             // keeps this broad hook cheap while covering those transitions.
-            module.hook(View::class.java.getMethod("refreshDrawableState"))
+            // View.refreshDrawableState fires for every view state change in the process. The
+            // body is a no-op while the stacked-signal feature is off, so do not install it then.
+            if (enabled()) module.hook(View::class.java.getMethod("refreshDrawableState"))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("status-bar:stacked-mobile-drawable-state")
                 .intercept { chain ->
@@ -2570,7 +2607,10 @@ internal class StatusBarHooks(
         // The original mobile_type_single TextView is the most stable rendered network-type
         // source across HyperOS builds. Mirror its text after SystemUI updates it, while keeping
         // the injected TextView out of this hook by its private tag.
-        runCatching {
+        // TextView.setText is one of the hottest methods in SystemUI (every text update in the
+        // process, lock screen clock included). While the stacked-signal feature is off the body
+        // only scanned an empty presentation map under a lock, so leave it uninstalled.
+        if (enabled()) runCatching {
             module.hook(TextView::class.java.getMethod("setText", CharSequence::class.java))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("status-bar:mobile-network-type-text")

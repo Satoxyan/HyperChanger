@@ -1406,25 +1406,36 @@ public final class Main {
             XposedInterface.Hooker axisLog = chain -> {
                 if (btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.isHostedClockView((View) chain.getThisObject())) return chain.proceed();
                 String name = chain.getExecutable().getName();
-                Object[] args = chain.getArgs().toArray();
-                // The OEM's own number, before our rescale: it is called every frame on every
-                // TimeView while the clock is being squeezed, so it is that animation's progress.
-                if ("setSizeInternal".equals(name)) ClockMove.noteSize((Float) args[0]);
-                // The variable font's other axis. The ink box is what the size was read from,
-                // and it moves while setSizeInternal does not - which is either the weight or a
-                // second source of the box, and this is the reading that tells the two apart.
-                if ("setWeight".equals(name)) ClockMove.noteWeight((Float) args[0]);
-                boolean scaled = false;
-                if ("setSizeInternal".equals(name) && !Float.isNaN(sSizeScale)) {
-                    args[0] = ((Float) args[0]) * sSizeScale;
-                    scaled = true;
+                // getArgs().toArray() allocates an array on every frame this runs, and these
+                // four setters are called several times per frame while the clock is squeezed.
+                // Read the one argument directly and only build the array when it changes.
+                if ("setSizeInternal".equals(name)) {
+                    Float size = (Float) chain.getArg(0);
+                    // The OEM's own number, before our rescale: it is called every frame on every
+                    // TimeView while the clock is being squeezed, so it is that animation's progress.
+                    ClockMove.noteSize(size);
+                    if (!Float.isNaN(sSizeScale)) {
+                        Object[] args = chain.getArgs().toArray();
+                        args[0] = size * sSizeScale;
+                        if (sVerbose) {
+                            Xp.log(TAG + "TimeView." + name
+                                    + "(" + args[0] + ") [scaled]"
+                                    + " on " + viewIdOf((View) chain.getThisObject()));
+                        }
+                        return chain.proceed(args);
+                    }
+                } else if ("setWeight".equals(name)) {
+                    // The variable font's other axis. The ink box is what the size was read from,
+                    // and it moves while setSizeInternal does not - which is either the weight or a
+                    // second source of the box, and this is the reading that tells the two apart.
+                    ClockMove.noteWeight((Float) chain.getArg(0));
                 }
                 if (sVerbose) {
                     Xp.log(TAG + "TimeView." + name
-                            + "(" + args[0] + ")" + (scaled ? " [scaled]" : "")
+                            + "(" + chain.getArg(0) + ")"
                             + " on " + viewIdOf((View) chain.getThisObject()));
                 }
-                return chain.proceed(args);
+                return chain.proceed();
             };
             for (String m : new String[]{"setSizeInternal", "setWidth", "setHeight", "setWeight"}) {
                 Xp.hookAll("sysui.clock.text_axis." + Xp.slug(m), timeView, m, axisLog);
@@ -1479,13 +1490,19 @@ public final class Main {
             // palette the OEM computed for the cover; out of it, whatever the OEM says.
             Xp.hookAll("sysui.clock.brightness", timeView, "setBrightness", chain -> {
                 if (btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.isHostedClockView((View) chain.getThisObject())) return chain.proceed();
-                Object[] args = chain.getArgs().toArray();
+                // Runs on every clock colour pass; only build the argument array when the value
+                // actually has to be replaced.
                 if (!sCoverMode) {
-                    if (sScreenOn && args[0] instanceof Boolean) sBrightOutside = (Boolean) args[0];
-                } else if (sScreenOn && sBrightCover != null && ClockGlass.glassStyleFor((View) chain.getThisObject())) {
-                    args[0] = sBrightCover;
+                    Object arg = chain.getArg(0);
+                    if (sScreenOn && arg instanceof Boolean) sBrightOutside = (Boolean) arg;
+                    return chain.proceed();
                 }
-                return chain.proceed(args);
+                if (sScreenOn && sBrightCover != null && ClockGlass.glassStyleFor((View) chain.getThisObject())) {
+                    Object[] args = chain.getArgs().toArray();
+                    args[0] = sBrightCover;
+                    return chain.proceed(args);
+                }
+                return chain.proceed();
             });
             try {
                 Xp.hookAll("sysui.clock.palette", Xp.findClass("com.miui.clock.MiuiGalleryBaseClock",
@@ -1515,23 +1532,33 @@ public final class Main {
             Class<?> interactor = Xp.findClass(CLS_INTERACTOR, cl);
             Xp.hookAll("sysui.clock.notif_y", interactor, "setNotifY", chain -> {
                 if (btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.isDrivingHostedClock()) return chain.proceed();
-                Object[] args = chain.getArgs().toArray();
-                float requested = (Float) args[0];
+                float requested = (Float) chain.getArg(0);
                 // Only the system's own emissions tell us where the clock really
                 // belongs; our own frames must not be mistaken for that.
                 if (!sSelfDriving && !ClockRoom.sRoomReasserting) sLastSystemY = requested;
                 Float hold = sHoldY;
-                if (hold != null && requested != hold) args[0] = hold;
-                else if (hold == null && !sSelfDriving) args[0] = ClockRoom.roomForRows(requested);
-                ClockMove.noteNotifY(requested, (Float) args[0]);
+                float value = requested;
+                if (hold != null && requested != hold) {
+                    value = hold;
+                } else if (hold == null && !sSelfDriving) {
+                    value = ClockRoom.roomForRows(requested);
+                }
+                ClockMove.noteNotifY(requested, value);
                 // The coerced Y has to reach the original, which is what proceed(args) is for:
                 // this is the one hook whose whole purpose is rewriting an argument.
                 // Nothing is placed from here: the OEM applies parts of this frame later (Folme),
                 // so any reading taken here is a frame stale. ClockCollapse places from the
                 // pre-draw, after every transform of the frame has been written.
-                Object result = chain.proceed(args);
+                Object result;
+                if (value != requested) {
+                    Object[] args = chain.getArgs().toArray();
+                    args[0] = value;
+                    result = chain.proceed(args);
+                } else {
+                    result = chain.proceed();
+                }
                 if (sVerbose) {
-                    Xp.log(TAG + "setNotifY(" + args[0] + ") -> " + result);
+                    Xp.log(TAG + "setNotifY(" + value + ") -> " + result);
                 }
                 return result;
             });

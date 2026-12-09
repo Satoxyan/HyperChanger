@@ -12,6 +12,7 @@ final class KeepWallpaperBlur {
     private static volatile float amount;
     private static final int[] program = new int[1];
     private static int lastProgram, location = -1;
+    private static boolean everWritten;
     static boolean drawing;
     static boolean active() { return amount > 0f; }
 
@@ -45,13 +46,20 @@ final class KeepWallpaperBlur {
     }
 
     static void apply(int width, int height) {
+        // This runs on every wallpaper frame in the wallpaper process. Until the blur has been
+        // switched on once there is no uniform to write and nothing to clean up, so keep the GL
+        // driver out of it entirely. Once it has been used the original per-frame write is kept,
+        // because a second shader program may still hold a stale non-zero step.
+        if (!drawing && !everWritten) return;
         GLES20.glGetIntegerv(GLES20.GL_CURRENT_PROGRAM, program, 0);
         if (program[0] != lastProgram) {
             lastProgram = program[0];
             location = lastProgram == 0 ? -1 : GLES20.glGetUniformLocation(lastProgram, "uHcKeepBlur");
         }
         float step = drawing ? amount * .2f : 0f;
-        if (location >= 0) GLES20.glUniform2f(location,
-                step / Math.max(1, width), step / Math.max(1, height));
+        if (step > 0f) everWritten = true;
+        if (location >= 0) {
+            GLES20.glUniform2f(location, step / Math.max(1, width), step / Math.max(1, height));
+        }
     }
 }
