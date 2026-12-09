@@ -10034,7 +10034,9 @@ class HyperSystemUiModule : XposedModule() {
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("systemui-depth-time-overlap")
                 .intercept { chain ->
-                    if (preferences.getBoolean(KEY_REMOVE_DEPTH_IMAGE_LIMIT, false)) {
+                    if (preferences.getBoolean(KEY_REMOVE_DEPTH_IMAGE_LIMIT, false) ||
+                        readLockscreenForceClockDepth(preferences)
+                    ) {
                         clearDepthAvoidState(chain.thisObject, interactorClass)
                         null
                     } else {
@@ -10048,7 +10050,9 @@ class HyperSystemUiModule : XposedModule() {
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("systemui-depth-alpha")
                 .intercept { chain ->
-                    if (preferences.getBoolean(KEY_REMOVE_DEPTH_IMAGE_LIMIT, false)) {
+                    if (preferences.getBoolean(KEY_REMOVE_DEPTH_IMAGE_LIMIT, false) ||
+                        readLockscreenForceClockDepth(preferences)
+                    ) {
                         clearDepthAvoidState(chain.thisObject, interactorClass)
                     }
                     chain.proceed()
@@ -10064,6 +10068,7 @@ class HyperSystemUiModule : XposedModule() {
                     )
                 }
             installDepthDisplayStateHook(classLoader, preferences)
+            installForceClockDepthSupportHook(classLoader, preferences)
             installThirdPartyWallpaperDepthHook(classLoader, preferences)
             forceDepthImageThreshold(evaluatorClass, thresholdClass, preferences)
             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Installed SystemUI lockscreen depth hooks")
@@ -10173,16 +10178,20 @@ class HyperSystemUiModule : XposedModule() {
         val depthEnabledInner = interactor.type.getDeclaredField("depthEffectEnableInner")
             .apply { isAccessible = true }
         val updateElements = panelClass.getMethod("updateKeyguardElementsVisibility")
+        // Read on every pass: the switches are live and do not need a SystemUI restart.
+        fun forcedDepthEnabled(): Boolean = preferences.getBoolean(KEY_REMOVE_DEPTH_IMAGE_LIMIT, false) ||
+            isCustomDepthWallpaperEnabled(preferences) ||
+            readLockscreenForceClockDepth(preferences)
         hook(panelClass.getMethod("updateShowDepthState"))
             .setExceptionMode(ExceptionMode.PROTECTIVE)
             .setId("systemui-depth-display-state")
             .intercept { chain ->
-                if ((preferences.getBoolean(KEY_REMOVE_DEPTH_IMAGE_LIMIT, false) || isCustomDepthWallpaperEnabled(preferences))) {
+                if (forcedDepthEnabled()) {
                     depthEnabled.setBoolean(chain.thisObject, true)
                     depthEnabledInner.setBoolean(interactor.get(chain.thisObject), true)
                 }
                 val result = chain.proceed()
-                if ((preferences.getBoolean(KEY_REMOVE_DEPTH_IMAGE_LIMIT, false) || isCustomDepthWallpaperEnabled(preferences))) {
+                if (forcedDepthEnabled()) {
                     val depthInteractor = interactor.get(chain.thisObject)
                     if (!actualDisplayDepth.getBoolean(depthInteractor)) {
                         actualDisplayDepth.setBoolean(depthInteractor, true)
@@ -10191,6 +10200,33 @@ class HyperSystemUiModule : XposedModule() {
                 }
                 result
             }
+    }
+
+    /**
+     * The clock asks the wallpaper whether it supports depth before it draws the cut-out layout.
+     * Media on the lockscreen can flip that answer off, so the force switch answers yes.
+     */
+    private fun installForceClockDepthSupportHook(
+        classLoader: ClassLoader,
+        preferences: SharedPreferences,
+    ) {
+        runCatching {
+            val controllerClass = classLoader.loadClass("com.miui.clock.MiuiClockController")
+            hook(controllerClass.getMethod("isWallpaperSupportDepth"))
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("systemui-force-clock-depth-support")
+                .intercept { chain ->
+                    if (readLockscreenForceClockDepth(preferences)) true else chain.proceed()
+                }
+        }.onFailure { error ->
+            btm.m.os4.systemuihook.HookModuleLogger.log(
+                this,
+                Log.DEBUG,
+                TAG,
+                "Clock depth support hook unavailable",
+                error,
+            )
+        }
     }
 
     private fun clearDepthAvoidState(instance: Any?, interactorClass: Class<*>) {

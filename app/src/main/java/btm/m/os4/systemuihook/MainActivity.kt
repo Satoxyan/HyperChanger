@@ -11785,6 +11785,8 @@ private fun LockSectionPage(
     var lockscreenWidgetExtSettings by remember {
         mutableStateOf(lockscreenWidgetExtStore.settings)
     }
+    val forceDepthStore = remember(context) { LockscreenForceDepthSettingsStore(context) }
+    var forceDepthEnabled by remember { mutableStateOf(forceDepthStore.enabled) }
     val updateLockscreenWidgetExt: ((LockscreenWidgetExtendedSettings) -> LockscreenWidgetExtendedSettings) -> Unit = { transform ->
         lockscreenWidgetExtStore.update(clockHorizontalService, transform)
         lockscreenWidgetExtSettings = lockscreenWidgetExtStore.settings
@@ -11806,6 +11808,8 @@ private fun LockSectionPage(
             clockFontCount = clockFontLibrary.list().size
             lockscreenWidgetExtStore.syncRemote(it)
             lockscreenWidgetExtSettings = lockscreenWidgetExtStore.settings
+            forceDepthStore.syncRemote(it)
+            forceDepthEnabled = forceDepthStore.enabled
         }
     }
 
@@ -11834,6 +11838,15 @@ private fun LockSectionPage(
         if (section == PageId.LOCK_APPEARANCE) item {
             Group(tr("\u666f\u6df1", "\u666f\u6df1")) {
                 SwitchPreference(title = tr("\u53bb\u9664\u666f\u6df1\u9650\u5236", "\u53bb\u9664\u666f\u6df1\u9650\u5236"), checked = s.removeDepthImageLimit, onCheckedChange = { v -> update { it.copy(removeDepthImageLimit = v) } })
+                SwitchPreference(
+                    title = tr("lockscreenForceClockDepth", "\u5f3a\u5236\u65f6\u949f\u666f\u6df1"),
+                    summary = tr("lockscreenForceClockDepthSummary", "\u5a92\u4f53\u63a7\u4ef6\u6216\u9501\u5c4f\u80f6\u56ca\u51fa\u73b0\u65f6\u4ecd\u4fdd\u6301\u65f6\u949f\u666f\u6df1"),
+                    checked = forceDepthEnabled,
+                    onCheckedChange = { value ->
+                        forceDepthStore.update(clockHorizontalService, value)
+                        forceDepthEnabled = forceDepthStore.enabled
+                    },
+                )
             }
         }
         if (section == PageId.LOCK_APPEARANCE) item {

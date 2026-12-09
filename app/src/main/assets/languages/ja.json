@@ -2958,7 +2958,9 @@
     "galleryInfoSheetOpacity": "情報カードの背景不透明度",
     "galleryPhotoUiResetDefaults": "ギャラリー外観設定を初期値に戻す",
     "galleryPhotoUiResetDefaultsSummary": "メインスイッチの状態を保ったまま、外観とレイアウトの値を初期値に戻します。",
-    "galleryPhotoUiResetDone": "初期値に戻しました"
+    "galleryPhotoUiResetDone": "初期値に戻しました",
+    "lockscreenForceClockDepth": "時計の被写界深度を強制",
+    "lockscreenForceClockDepthSummary": "メディアコントロールやロック画面カプセルの表示中も時計の被写界深度を維持します"
   },
   "Xiaomi 18 Pro 系列 AI 背屏": "Xiaomi 18 Pro シリーズ AI 背面画面",
   "解锁 AI 功能": "AI 機能を解放",
