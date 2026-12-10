@@ -78,6 +78,8 @@ class HookApplication : Application(), XposedServiceHelper.OnServiceListener {
                 .onFailure { ModuleLog.w("HyperMusicCover", "Could not sync capsule notification types", it) }
             runCatching { LockscreenCapsuleBehaviorSettingsStore(this).syncRemote(service) }
                 .onFailure { ModuleLog.w("HyperMusicCover", "Could not sync capsule behavior", it) }
+            runCatching { LockscreenForceDepthSettingsStore(this).syncRemote(service) }
+                .onFailure { ModuleLog.w("LockscreenDepth", "Could not sync forced clock depth", it) }
             runCatching { MusicLockscreenSettingsStore(this).syncRemote(service) }
                 .onFailure { ModuleLog.w("HyperMusicCover", "Could not sync music lockscreen master", it) }
             runCatching { ScreenshotSettings.syncRemote(this, service) }

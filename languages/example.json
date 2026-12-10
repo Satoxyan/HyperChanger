@@ -2909,7 +2909,9 @@
     "galleryInfoSheetOpacity": "信息卡片背景不透明度",
     "galleryPhotoUiResetDefaults": "恢复相册美化默认参数",
     "galleryPhotoUiResetDefaultsSummary": "保留当前总开关状态，仅重置外观与排布参数。",
-    "galleryPhotoUiResetDone": "已恢复默认参数"
+    "galleryPhotoUiResetDone": "已恢复默认参数",
+    "lockscreenForceClockDepth": "强制时钟景深",
+    "lockscreenForceClockDepthSummary": "媒体控件或锁屏胶囊出现时仍保持时钟景深"
   },
   "Xiaomi 18 Pro 系列 AI 背屏": "Xiaomi 18 Pro Series AI Rear Screen",
   "解锁 AI 功能": "Unlock AI features",
