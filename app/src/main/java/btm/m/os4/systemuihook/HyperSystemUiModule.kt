@@ -7124,13 +7124,6 @@ class HyperSystemUiModule : XposedModule() {
         rightShortcut = right,
         preferences = preferences,
         classLoader = classLoader,
-        applyBatteryTrackMaterial = { view ->
-            runCatching {
-                applyLockscreenWidgetBatteryMaterial(view, preferences, classLoader)
-            }.onFailure { error ->
-                HookModuleLogger.log(this, Log.ERROR, TAG, "Could not initialize lockscreen battery material", error)
-            }
-        },
         applyShortcutSurfaceMaterial = { view ->
             runCatching {
                 applyLockscreenWidgetShortcutSurfaceMaterial(view, preferences, classLoader)
@@ -7644,85 +7637,6 @@ class HyperSystemUiModule : XposedModule() {
             }
         }
         applyTo(container)
-    }
-
-    /** Apply the same platform material pipeline used by shortcut backgrounds to the widget track. */
-    private fun applyLockscreenWidgetBatteryMaterial(
-        view: View,
-        preferences: SharedPreferences,
-        classLoader: ClassLoader,
-    ) {
-        val mode = preferences.getInt(
-            KEY_LOCKSCREEN_WIDGET_BATTERY_MATERIAL_MODE,
-            LOCKSCREEN_WIDGET_BATTERY_MATERIAL_PURE,
-        ).coerceIn(
-            LOCKSCREEN_WIDGET_BATTERY_MATERIAL_PURE,
-            LOCKSCREEN_WIDGET_BATTERY_MATERIAL_SOFT,
-        )
-        val viewClass = View::class.java
-        runCatching { viewClass.getMethod("clearMiBackgroundBlendColor").invoke(view) }
-        runCatching {
-            viewClass.getMethod("setPassWindowBlurEnabled", Boolean::class.javaPrimitiveType)
-                .invoke(view, false)
-        }
-        when (mode) {
-            LOCKSCREEN_WIDGET_BATTERY_MATERIAL_PURE -> {
-                (view as? ImageView)?.setImageDrawable(null)
-                view.background = GradientDrawable().apply {
-                    setColor(preferences.getInt(KEY_SHORTCUT_PURE_COLOR, SHORTCUT_PURE_COLOR))
-                    cornerRadius = view.resources.displayMetrics.density * 9f
-                }
-            }
-            LOCKSCREEN_WIDGET_BATTERY_MATERIAL_ADVANCED -> {
-                val source = GradientDrawable().apply {
-                    setColor(Color.argb(1, 255, 255, 255))
-                    cornerRadius = view.resources.displayMetrics.density * 9f
-                }
-                if (view is ImageView) {
-                    view.background = null
-                    view.setImageDrawable(source)
-                } else {
-                    view.background = source
-                }
-                applyLegacyBackdropMaterial(
-                    view = view,
-                    opacity = preferences.getInt(KEY_SHORTCUT_ADVANCED_MATERIAL_OPACITY, DEFAULT_ADVANCED_MATERIAL_OPACITY)
-                        .coerceIn(0, 100),
-                    blurRadius = preferences.getInt(KEY_SHORTCUT_ADVANCED_MATERIAL_BLUR_RADIUS, DEFAULT_ADVANCED_MATERIAL_BLUR_RADIUS)
-                        .coerceIn(0, 40),
-                    color = preferences.getInt(KEY_SHORTCUT_ADVANCED_MATERIAL_COLOR, DEFAULT_ADVANCED_MATERIAL_COLOR),
-                    showHighlight = false,
-                )
-            }
-            LOCKSCREEN_WIDGET_BATTERY_MATERIAL_SOFT -> {
-                val source = GradientDrawable().apply {
-                    setColor(Color.argb(1, 255, 255, 255))
-                    cornerRadius = view.resources.displayMetrics.density * 9f
-                }
-                if (view is ImageView) {
-                    view.background = null
-                    view.setImageDrawable(source)
-                } else {
-                    view.background = source
-                }
-                applyLegacyBackdropMaterial(
-                    view = view,
-                    opacity = preferences.getInt(KEY_SHORTCUT_SOFT_GLASS_OPACITY, DEFAULT_SOFT_GLASS_OPACITY)
-                        .coerceIn(0, 100),
-                    blurRadius = preferences.getInt(KEY_SHORTCUT_SOFT_GLASS_BACKDROP_BLUR_RADIUS, DEFAULT_SOFT_GLASS_BACKDROP_BLUR_RADIUS)
-                        .coerceIn(0, 40),
-                    color = preferences.getInt(KEY_SHORTCUT_SOFT_GLASS_COLOR, DEFAULT_SOFT_GLASS_COLOR),
-                    showHighlight = false,
-                )
-                applySystemGlassMaterial(
-                    view = view,
-                    classLoader = classLoader,
-                    blurRadius = preferences.getInt(KEY_SHORTCUT_SOFT_GLASS_BLUR_RADIUS, DEFAULT_SOFT_GLASS_BLUR_RADIUS)
-                        .coerceIn(0, 40),
-                    luminance = preferences.getFloat(KEY_SHORTCUT_SOFT_GLASS_LUMINANCE, DEFAULT_SOFT_GLASS_LUMINANCE),
-                )
-            }
-        }
     }
 
     /**

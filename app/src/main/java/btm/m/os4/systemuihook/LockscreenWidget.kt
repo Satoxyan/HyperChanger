@@ -66,6 +66,7 @@ private const val WIDGET_COMBINATION_TWO_HEIGHT_DP = 64f
 private const val WIDGET_VERTICAL_OFFSET_DP = 80f
 private const val WIDGET_CLOCK_BOTTOM_GAP_DP = 14f
 private const val WIDGET_TEXT_SIZE_SP = 15.3f
+private const val WIDGET_SECONDARY_TEXT_SIZE_SP = 13.6f
 private const val WIDGET_COMBINATION_METRIC_TEXT_SIZE_SP = 12.24f
 private const val WIDGET_ROW_HEIGHT_DP = 20
 private const val WIDGET_WEATHER_ROW_HEIGHT_DP = 22
@@ -431,7 +432,6 @@ private class LockscreenWidgetView(
     private val interactiveEnabled: Boolean,
     private val onSoundModeClick: () -> Unit,
     private val onFlashlightClick: () -> Unit,
-    private val applyBatteryTrackMaterial: (View) -> Unit,
     private val applyShortcutSurfaceMaterial: (ImageView) -> Unit,
     private val clearShortcutSurfaceMaterial: (ImageView) -> Unit,
     initialBackgroundShape: LockscreenWidgetBackgroundShape,
@@ -613,7 +613,7 @@ private class LockscreenWidgetView(
         style(batteryPercent, WIDGET_TEXT_SIZE_SP)
         batteryTop.addView(batteryPercent, LinearLayout.LayoutParams(-2, dp(WIDGET_WEATHER_ROW_HEIGHT_DP)).apply { leftMargin = dp(5) })
         right.addView(batteryTop, FrameLayout.LayoutParams(-1, dp(WIDGET_WEATHER_ROW_HEIGHT_DP)))
-        style(deviceName, WIDGET_TEXT_SIZE_SP)
+        styleRegular(deviceName, WIDGET_SECONDARY_TEXT_SIZE_SP)
         deviceName.maxLines = 1
         deviceName.ellipsize = android.text.TextUtils.TruncateAt.END
         right.addView(deviceName, FrameLayout.LayoutParams(-1, dp(WIDGET_ROW_HEIGHT_DP)).apply {
@@ -740,25 +740,26 @@ private class LockscreenWidgetView(
             style(batteryPercent, WIDGET_TEXT_SIZE_SP)
             top.addView(batteryPercent, LinearLayout.LayoutParams(-2, dp(WIDGET_WEATHER_ROW_HEIGHT_DP)).apply { leftMargin = dp(5) })
             batteryContent.addView(top, FrameLayout.LayoutParams(-1, dp(WIDGET_WEATHER_ROW_HEIGHT_DP)).apply {
+                topMargin = dp(9)
                 leftMargin = contentInset
                 rightMargin = contentInset
             })
-            style(deviceName, WIDGET_TEXT_SIZE_SP)
+            styleRegular(deviceName, WIDGET_SECONDARY_TEXT_SIZE_SP)
             deviceName.maxLines = 1
             deviceName.ellipsize = android.text.TextUtils.TruncateAt.END
-            batteryContent.addView(deviceName, FrameLayout.LayoutParams(-1, dp(WIDGET_ROW_HEIGHT_DP)).apply {
-                topMargin = dp(WIDGET_CITY_ROW_TOP_DP)
+            batteryContent.addView(deviceName, FrameLayout.LayoutParams(-1, dp(18)).apply {
+                topMargin = dp(WIDGET_CITY_ROW_TOP_DP + 9)
                 leftMargin = contentInset
                 rightMargin = contentInset
             })
             batteryBar = FrameLayout(context)
-            batteryTrack.background = rounded(Color.argb(76, 255, 255, 255), dp(9).toFloat())
-            batteryFill.background = rounded(Color.WHITE, dp(9).toFloat())
-            batteryBar.addView(batteryTrack, FrameLayout.LayoutParams(-1, dp(10)))
-            batteryBar.addView(batteryFill, FrameLayout.LayoutParams(0, dp(10)))
-            batteryContent.addView(batteryBar, FrameLayout.LayoutParams(-1, dp(10)).apply {
+            batteryTrack.background = rounded(Color.argb(76, 255, 255, 255), dp(3).toFloat())
+            batteryFill.background = rounded(Color.WHITE, dp(3).toFloat())
+            batteryBar.addView(batteryTrack, FrameLayout.LayoutParams(-1, dp(6)))
+            batteryBar.addView(batteryFill, FrameLayout.LayoutParams(0, dp(6)))
+            batteryContent.addView(batteryBar, FrameLayout.LayoutParams(-1, dp(6)).apply {
                 gravity = Gravity.TOP
-                topMargin = dp(WIDGET_THIRD_ROW_TOP_DP + 5)
+                topMargin = dp(WIDGET_THIRD_ROW_TOP_DP + 9)
                 leftMargin = contentInset
                 rightMargin = contentInset
             })
@@ -1069,7 +1070,9 @@ private class LockscreenWidgetView(
                     ?: loadSystemDrawable(context, "ic_alarm"),
             )
             val alarmIconHeight = if (surfaceHeight >= 64) 30 else 25
-            val alarmValueHeight = 22
+            // One line, like the editor preview. The slot used to reserve room for a weekday
+            // line, which centred the glyph low and left the icon floating at the top.
+            val alarmValueHeight = 14
             alarmValueMultilineHeightPx = dp(if (surfaceHeight >= 64) 32 else 30)
             addMetricSurface(
                 LockscreenWidgetIds.ALARM,
@@ -1300,7 +1303,6 @@ private class LockscreenWidgetView(
         batteryValue = data.battery.coerceIn(0, 100)
         deviceName.text = data.deviceName
         data.weatherIcon?.let { weatherIcon.setImageDrawable(it) }
-        applyTrackMaterialAfterLayout()
         updateBatteryFill()
     }
 
@@ -1324,7 +1326,6 @@ private class LockscreenWidgetView(
             batteryPercent.text = "${data.battery}%"
             batteryValue = data.battery.coerceIn(0, 100)
             deviceName.text = data.deviceName
-            applyTrackMaterialAfterLayout()
             updateBatteryFill()
         }
 
@@ -1376,7 +1377,7 @@ private class LockscreenWidgetView(
             standCount.text = data.standCount?.takeIf { it >= 0 }?.toString() ?: "--"
         }
         if (hasWidget(LockscreenWidgetIds.ALARM)) {
-            alarmTime.text = formatAlarmText(data.nextAlarm ?: "--:--")
+            alarmTime.text = alarmClockText(data.nextAlarm ?: "--:--")
             updateAlarmTextSpacing()
         }
         if (hasWidget(LockscreenWidgetIds.SCHEDULE)) {
@@ -1571,16 +1572,7 @@ private class LockscreenWidgetView(
             if (::batteryBar.isInitialized) updateBatteryFill()
             updateBluetoothBatteryFill()
         } else {
-            applyTrackMaterialAfterLayout()
             updateBatteryFill()
-        }
-    }
-
-    private fun applyTrackMaterialAfterLayout() {
-        runCatching { applyBatteryTrackMaterial(batteryTrack) }
-        batteryTrack.post {
-            runCatching { applyBatteryTrackMaterial(batteryTrack) }
-            batteryTrack.invalidateOutline()
         }
     }
 
@@ -1640,6 +1632,12 @@ private class LockscreenWidgetView(
         view.ellipsize = android.text.TextUtils.TruncateAt.END
     }
 
+    /** Secondary copy, regular weight, the way the editor preview renders the device name. */
+    private fun styleRegular(view: TextView, size: Float) {
+        style(view, size)
+        view.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.NORMAL)
+    }
+
     private fun rounded(color: Int, radius: Float) = android.graphics.drawable.GradientDrawable().apply {
         setColor(color)
         cornerRadius = radius
@@ -1653,11 +1651,24 @@ private class LockscreenWidgetView(
         "--:--"
     }
 
+    private val alarmTextPattern = Regex(
+        "^(.*?)(\\d{1,2}\\s*[:：]\\s*\\d{2}(?:\\s*(?:[AaPp][Mm]|上午|下午))?)$",
+    )
+
+    /**
+     * The compact alarm slot shows the time only, like the editor preview. A weekday prefix
+     * ("Fri 03:10" on this device) used to become a second line in a slot sized for one, which
+     * pushed the time away from the icon.
+     */
+    private fun alarmClockText(value: String): String {
+        val text = value.trim()
+        val match = alarmTextPattern.matchEntire(text) ?: return text
+        return match.groupValues[2].trim()
+    }
+
     private fun formatAlarmText(value: String): String {
         val text = value.trim()
-        val match = Regex(
-            "^(.*?)(\\d{1,2}\\s*[:：]\\s*\\d{2}(?:\\s*(?:[AaPp][Mm]|上午|下午))?)$",
-        ).matchEntire(text) ?: return text
+        val match = alarmTextPattern.matchEntire(text) ?: return text
         val prefix = match.groupValues[1].trim()
         val time = match.groupValues[2].trim()
         // The system's formatted alarm often includes a weekday (for example, "周二 7:00").
@@ -1695,7 +1706,6 @@ internal class LockscreenWidgetController(
     private val rightShortcut: View?,
     private val preferences: android.content.SharedPreferences,
     private val classLoader: ClassLoader,
-    private val applyBatteryTrackMaterial: (View) -> Unit,
     private val applyShortcutSurfaceMaterial: (ImageView) -> Unit,
     private val clearShortcutSurfaceMaterial: (ImageView) -> Unit,
 ) : LockscreenMediaPresentationListener {
@@ -1986,7 +1996,6 @@ internal class LockscreenWidgetController(
             interactiveEnabled = requestedInteractive,
             onSoundModeClick = ::cycleSoundMode,
             onFlashlightClick = ::toggleFlashlight,
-            applyBatteryTrackMaterial = applyBatteryTrackMaterial,
             applyShortcutSurfaceMaterial = applyShortcutSurfaceMaterial,
             clearShortcutSurfaceMaterial = clearShortcutSurfaceMaterial,
             initialBackgroundShape = readLockscreenWidgetBackgroundShape(preferences),
