@@ -1,41 +1,41 @@
 # HyperChanger v1.2.3.1
 
-**HyperChanger 1.2.3.1 分支构建发布**
+**HyperChanger 1.2.3.1 fork build**
 
-这是本仓库在官方 1.2.3 基础上的分支构建，包含上游 v1.2.3 发布之后的提交，以及本分支针对锁屏的修复与改进。
+A fork build of the official 1.2.3 release, carrying the upstream commits merged after v1.2.3 plus this fork's lockscreen fixes.
 
-**新增**
+**Added**
 
-* `Feature` 锁屏时钟新增可选「强制景深」开关（默认关闭），位置：锁屏 → 外观 → 景深。开启后，媒体控件或锁屏胶囊显示时时钟仍保留壁纸抠图的景深效果，并让壁纸景深支持检测返回可用。同时修复 `updateAvoidStatus` 方法签名变化导致后续景深 Hook 整段被跳过的问题。
+* `Feature` New optional "Force depth" switch for the lockscreen clock (off by default) under Lockscreen → Appearance → Depth. While it is on, the clock keeps its wallpaper cut-out depth effect when media controls or the lockscreen capsule are shown, and the wallpaper depth support check reports available. This also fixes the depth hooks being skipped entirely after the `updateAvoidStatus` method signature changed.
 
-**修复与重构**
+**Fixes And Refactoring**
 
-* `Fix` 修复英文语言包嵌套错误并补齐缺失条目，英文界面不再回退到中文文本。
-* `Fix` 锁屏小组件外观与编辑器预览对齐：电池卡设备名改为常规字重 13.6sp，电池条改为 6dp 胶囊并修正内容顶部留白；移除电池轨道上的材质管线，修复电池条右端出现直角的问题。
-* `Fix` 锁屏闹钟小组件只显示时间（例如 `03:10`），不再把星期前缀折成第二行，闹钟图标与时间的间距恢复为单行布局。
+* `Fix` Corrected the English language pack nesting and filled in the missing entries, so the English UI no longer falls back to Chinese strings.
+* `Fix` Lockscreen widget now matches the in-app editor preview: the battery card uses a 13.6sp regular device name, a 6dp capsule bar and corrected top spacing; the material pipeline was removed from the battery track, fixing the square right end of the bar.
+* `Fix` The lockscreen alarm widget shows the time only (for example `03:10`) instead of folding a weekday prefix into a second line, restoring the single-line icon-to-time spacing.
 
-**相对上游 v1.2.3 同步的上游提交**
+**Upstream Commits Included After v1.2.3**
 
-* 界面元素与图标目录，扩展相册字体、媒体编辑配色、多小岛等 HyperOS 自定义（上游 `26b17d9`）。
-* 相机与相册底部导航调整（上游 `02bcbef`）。
+* Interface element and icon catalogs, gallery font, media editor colors, multi small island and other HyperOS customization extensions (upstream `26b17d9`).
+* Camera and gallery bottom navigation adjustments (upstream `02bcbef`).
 
-**上游变更**
+**Upstream Changes**
 
-* 上游 1.2.3 及更早版本的完整变更，请见 [HyperChanger v1.2.3 发布说明](https://github.com/ColdP/HyperChanger/releases/tag/v1.2.3)。
+* For the full changelog of upstream 1.2.3 and earlier versions, see the [HyperChanger v1.2.3 release notes](https://github.com/ColdP/HyperChanger/releases/tag/v1.2.3).
 
 ---
 
-## 问题反馈须知
+## Reporting Issues
 
-欢迎提交 Bug 和改进建议。涉及应用崩溃、异常报错、白屏或功能失效时，请附上完整的 **Logcat 日志**、设备型号、Android/HyperOS 版本、使用的框架及版本、启用的作用域和复现步骤，也可通过「模块安全」页面导出模块日志 ZIP。
+Bug reports and suggestions are welcome. For crashes, errors, blank screens or features that do not work, include full **logcat logs**, device model, Android/HyperOS version, framework and version, enabled scopes, and reproduction steps. Module log ZIPs can also be exported from the "Module Safety" page.
 
 > 🚨 **NO LOG, NO FIX.**
 >
-> 无日志、无复现步骤且只有一句描述的 Issue 将不予受理并直接关闭。
+> Issues with no log, no reproduction steps and only a one-line description will be closed without action.
 
-**签名说明**
+**Signature**
 
-本构建使用 Android Debug 密钥签名（与本仓库此前的 Release 构建一致），并非上游官方签名。从上游官方版本迁移时需先卸载官方版本；覆盖本仓库此前的构建可直接升级安装。
+This build is signed with the Android Debug key (the same key used by this repository's previous release builds), not the official upstream signature. Moving from the official upstream build requires uninstalling it first; upgrading from this repository's earlier builds can be installed over the top.
 
 **APK SHA-256**
 
