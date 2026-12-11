@@ -208,6 +208,20 @@ final class ProbeReceiver extends ProbeGuard.Receiver {
                 Xp.log(Main.TAG + "lyrics from the network: " + LockLyrics.sOnline);
                 ModuleState.saveState();
             }
+        } else if ("lyricsource".equals(op)) {
+            // One list, two strings: the order the catalogues are asked in, and the ones the
+            // user switched off. A lookup already on screen is left alone; the next one reads it.
+            if (i.hasExtra("order")) {
+                String order = i.getStringExtra("order");
+                if (order != null) LockLyrics.sSources = order;
+            }
+            if (i.hasExtra("off")) {
+                String off = i.getStringExtra("off");
+                if (off != null) LockLyrics.sSourcesOff = off;
+            }
+            Xp.log(Main.TAG + "lyrics catalogues: " + LockLyrics.sSources
+                    + (LockLyrics.sSourcesOff.isEmpty() ? "" : " (off: " + LockLyrics.sSourcesOff + ")"));
+            ModuleState.saveState();
         } else if ("lyrickeep".equals(op)) {
             LockLyrics.sKeepOn = i.getBooleanExtra("on", !LockLyrics.sKeepOn);
             Xp.log(Main.TAG + "lyrics keep the screen on: " + LockLyrics.sKeepOn);

@@ -89,6 +89,9 @@ public final class ModuleState {
                     + "\nlyricroma=" + (LockLyrics.sRoma ? 1 : 0)
                     // On when absent: every file from before it looked lyrics up online.
                     + "\nlyriconline=" + (LockLyrics.sOnline ? 1 : 0)
+                    // The user's catalogue order and the ones switched off, as set in the app.
+                    + "\nlyricsources=" + LockLyrics.sSources
+                    + "\nlyricsourcesoff=" + LockLyrics.sSourcesOff
                     // 0 left, 1 centre, 2 right, and left when the key is absent: a file from
                     // before this setting is one where the lyrics always sat left.
                     + "\nlyricalign=" + LockLyrics.sAlign
@@ -227,6 +230,8 @@ public final class ModuleState {
                         else if ("aodsmall".equals(k)) Main.sAodSmall = "1".equals(v);
                         else if ("lyricroma".equals(k)) LockLyrics.sRoma = "1".equals(v);
                         else if ("lyriconline".equals(k)) LockLyrics.sOnline = "1".equals(v);
+                        else if ("lyricsources".equals(k)) LockLyrics.sSources = v;
+                        else if ("lyricsourcesoff".equals(k)) LockLyrics.sSourcesOff = v;
                         // Clamped in the setter; absent or unreadable means left, see saveState.
                         else if ("lyricalign".equals(k)) LockLyrics.setAlign(Integer.parseInt(v));
                         // lyricmaxlines is not read: every overlapping line is lit, see LyricFocus.

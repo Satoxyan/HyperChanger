@@ -49,7 +49,11 @@ headers and the Apache-2.0 license continue to apply to those files.
 The newer MiniPlayer* and HyperTweaks portions retain the upstream notices for
 HyperChanger, Copyright 2026 btm_m, Apache-2.0. QqLyrics, QrcCrypt and LyricMatch
 contain GPL-3.0 adaptations from HyperLyrics Enhanced; KuwoLyrics and TtmlHub
-contain Apache-2.0 adaptations, Copyright 2026 juren233. GPLv3 section 13 and
+contain Apache-2.0 adaptations, Copyright 2026 juren233. CommunityLyrics carries
+GPL-3.0 adaptations: Binilyrics from m-obeid/Mixtapes and lrc.red from
+kushagrasinghx/BitChord. YouLyPlusLyrics, UnisonLyrics, PaxsenixLyrics and
+BetterLyricLyrics are ports of the corresponding providers in the Quickshell
+lyric script used as this project's reference. GPLv3 section 13 and
 AGPLv3 section 13 permit combination without relicensing those portions.
 The complete GPLv3 text is bundled as HyperMusicCover-GPL-3.0.txt.
 AppleLyrics credits the Apple Music approach from Proify and Tomakino's

@@ -331,6 +331,13 @@ final class LyricView extends View {
     private static final int BLUR_QUARTER_ROWS = 3;
     private final android.graphics.RectF bmpDst = new android.graphics.RectF();
     private final Paint bmpPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    /** The faint line naming whose lyric this is; see drawSourceHint. */
+    private final TextPaint hintPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private String hintFor = "";
+    private String hintText = "";
+    /** How visible the source hint stays: enough to read, quiet enough not to compete. */
+    private static final float HINT_ALPHA = 0.30f;
+    private static final float HINT_SIZE_DP = 11f;
 
     // ---- per-line animated state
     private float[] scroll = new float[0];
@@ -2020,8 +2027,45 @@ final class LyricView extends View {
             if (a <= 0.003f) continue;
             drawLine(canvas, i, side, y, a);
         }
+        drawSourceHint(canvas, vis * page, fade);
         canvas.restoreToCount(save);
         if (shared != null) drawCompactPageMorph(canvas, shared, page, anchor, groupScale, center, fade);
+    }
+
+    /**
+     * The provider as a footnote in the lyric band's far corner: quiet enough that it reads as an
+     * attribution rather than as another line of the song.
+     *
+     * Sideways it sits opposite the text column, so a left-aligned lyric - the default - has it
+     * out of the way on the right, and a right-aligned one moves it to the left. The string is
+     * worked out once per source, not once per frame.
+     */
+    private void drawSourceHint(Canvas canvas, float alpha, float fade) {
+        if (alpha <= 0.003f) {
+            return;
+        }
+        String src = LockLyrics.sourceName();
+        if (!src.equals(hintFor)) {
+            hintFor = src;
+            hintText = LockLyrics.sourceLabel(getContext());
+        }
+        if (hintText.isEmpty()) {
+            return;
+        }
+        TextPaint p = hintPaint;
+        p.set(paint);
+        // The words' own gradient is theirs; the hint is one flat colour, in the lyric's own
+        // dim tone so a custom main colour carries over to it.
+        p.setShader(null);
+        p.setColor(android.graphics.Color.toArgb(ink(1f, 0f)));
+        p.setTextSize(HINT_SIZE_DP * density);
+        boolean rightAligned = builtAlign == LockLyrics.ALIGN_RIGHT;
+        p.setTextAlign(rightAligned ? Paint.Align.LEFT : Paint.Align.RIGHT);
+        p.setAlpha(Math.round(255f * HINT_ALPHA * alpha));
+        float x = rightAligned ? sidePx : getWidth() - sidePx;
+        float size = HINT_SIZE_DP * density;
+        float y = Math.max(bandTop + size, bandBottom - fade - 4f * density);
+        canvas.drawText(hintText, x, y, p);
     }
 
     /** Draw the same two rows between their measured compact and full-page positions. */

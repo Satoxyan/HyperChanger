@@ -149,6 +149,18 @@ public final class LockLyrics {
     public static volatile boolean sOnline = true;
 
     /**
+     * The online catalogues in the user's priority order, and the ones switched off.
+     *
+     * Comma-separated ids - "qq,netease,musixmatch,lrcred,kuwo,kugou,lrclib" - set from the app's
+     * one draggable list. Two strings rather than a parsed list so the state file and the broadcast
+     * carry them as they are, and so a build that knows fewer catalogues still reads the rest.
+     * One list for every player: the per-player order these replaced could not be expressed.
+     */
+    public static volatile String sSources =
+            "qq,netease,musixmatch,lrcred,youlyplus,unison,paxsenix,betterlyric,kuwo,kugou,lrclib";
+    public static volatile String sSourcesOff = "";
+
+    /**
      * Switches sOnline and looks the song on screen up again: off, a lyric that came off the
      * network goes - with nothing local to replace it the song has none; on, a song with no
      * lyric, or no translation, gets the chance of one. The cache goes either way, since it
@@ -1582,8 +1594,84 @@ public final class LockLyrics {
                 return "kuwo";
             case LyricSource.SRC_HUB:
                 return "ttmlhub";
+            case LyricSource.SRC_LRCRED:
+                return "lrcred";
+            case LyricSource.SRC_MUSIXMATCH:
+                return "musixmatch";
+            case LyricSource.SRC_YOULYPLUS:
+                return "youlyplus";
+            case LyricSource.SRC_UNISON:
+                return "unison";
+            case LyricSource.SRC_PAXSENIX:
+                return "paxsenix";
+            case LyricSource.SRC_BETTERLYRIC:
+                return "betterlyric";
             default:
                 return "none";
+        }
+    }
+
+    /**
+     * The source as the lock screen names it - the brand, not the id srcName() reports - or ""
+     * when there is nothing on screen. Localised with the module's own strings, since two of
+     * these are words a user reads.
+     */
+    public static String sourceLabel(android.content.Context context) {
+        return sLines.isEmpty() ? "" : srcLabel(context, sSource);
+    }
+
+    private static String srcLabel(android.content.Context c, int source) {
+        switch (source) {
+            case LyricSource.SRC_LYRIC_INFO:
+                return btm.m.os4.systemuihook.HyperMusicCoverRuntimeBridge.tr(
+                        c, "lyricSrcSession", "Session");
+            case LyricSource.SRC_LOCAL:
+                return btm.m.os4.systemuihook.HyperMusicCoverRuntimeBridge.tr(
+                        c, "lyricSrcLocal", "Local file");
+            case LyricSource.SRC_LYRICON:
+                return btm.m.os4.systemuihook.HyperMusicCoverRuntimeBridge.tr(
+                        c, "lyricSrcLyricon", "Lyricon");
+            case LyricSource.SRC_DATABASE:
+                return btm.m.os4.systemuihook.HyperMusicCoverRuntimeBridge.tr(
+                        c, "lyricSrcAmll", "AMLL");
+            case LyricSource.SRC_HUB:
+                return btm.m.os4.systemuihook.HyperMusicCoverRuntimeBridge.tr(
+                        c, "lyricSrcHub", "TTML Hub");
+            case LyricSource.SRC_QQ:
+                return btm.m.os4.systemuihook.HyperMusicCoverRuntimeBridge.tr(
+                        c, "hmcSrcQQ", "QQ Music");
+            case LyricSource.SRC_NETEASE:
+                return btm.m.os4.systemuihook.HyperMusicCoverRuntimeBridge.tr(
+                        c, "hmcSrcNetease", "NetEase Cloud Music");
+            case LyricSource.SRC_KUWO:
+                return btm.m.os4.systemuihook.HyperMusicCoverRuntimeBridge.tr(
+                        c, "hmcSrcKuwo", "Kuwo Music");
+            case LyricSource.SRC_KUGOU:
+                return btm.m.os4.systemuihook.HyperMusicCoverRuntimeBridge.tr(
+                        c, "hmcSrcKugou", "Kugou Music");
+            case LyricSource.SRC_LRCLIB:
+                return btm.m.os4.systemuihook.HyperMusicCoverRuntimeBridge.tr(
+                        c, "hmcSrcLrclib", "LrcLib");
+            case LyricSource.SRC_LRCRED:
+                return btm.m.os4.systemuihook.HyperMusicCoverRuntimeBridge.tr(
+                        c, "hmcLrcRed", "lrc.red");
+            case LyricSource.SRC_MUSIXMATCH:
+                return btm.m.os4.systemuihook.HyperMusicCoverRuntimeBridge.tr(
+                        c, "hmcMusixmatch", "Musixmatch");
+            case LyricSource.SRC_YOULYPLUS:
+                return btm.m.os4.systemuihook.HyperMusicCoverRuntimeBridge.tr(
+                        c, "hmcSrcYouLyPlus", "YouLyPlus");
+            case LyricSource.SRC_UNISON:
+                return btm.m.os4.systemuihook.HyperMusicCoverRuntimeBridge.tr(
+                        c, "hmcSrcUnison", "Unison");
+            case LyricSource.SRC_PAXSENIX:
+                return btm.m.os4.systemuihook.HyperMusicCoverRuntimeBridge.tr(
+                        c, "hmcSrcPaxsenix", "Paxsenix");
+            case LyricSource.SRC_BETTERLYRIC:
+                return btm.m.os4.systemuihook.HyperMusicCoverRuntimeBridge.tr(
+                        c, "hmcSrcBetterLyric", "BetterLyric");
+            default:
+                return "";
         }
     }
 
