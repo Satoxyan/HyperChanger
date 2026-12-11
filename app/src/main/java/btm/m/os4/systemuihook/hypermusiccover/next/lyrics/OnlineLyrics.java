@@ -30,7 +30,8 @@ public final class OnlineLyrics {
     private OnlineLyrics() {
     }
 
-    enum Src { QQ, NETEASE, KUWO, KUGOU, LRCLIB }
+    enum Src { QQ, NETEASE, MUSIXMATCH, LRCRED, YOULYPLUS, UNISON, PAXSENIX, BETTERLYRIC,
+            KUWO, KUGOU, LRCLIB }
 
     /** One catalogue's answer, in the shape LyricSource parses. */
     static final class Found {
@@ -60,6 +61,18 @@ public final class OnlineLyrics {
                     return LyricSource.SRC_KUWO;
                 case KUGOU:
                     return LyricSource.SRC_KUGOU;
+                case MUSIXMATCH:
+                    return LyricSource.SRC_MUSIXMATCH;
+                case LRCRED:
+                    return LyricSource.SRC_LRCRED;
+                case YOULYPLUS:
+                    return LyricSource.SRC_YOULYPLUS;
+                case UNISON:
+                    return LyricSource.SRC_UNISON;
+                case PAXSENIX:
+                    return LyricSource.SRC_PAXSENIX;
+                case BETTERLYRIC:
+                    return LyricSource.SRC_BETTERLYRIC;
                 default:
                     return LyricSource.SRC_LRCLIB;
             }
@@ -75,36 +88,107 @@ public final class OnlineLyrics {
                     return "Kuwo";
                 case KUGOU:
                     return "KuGou";
+                case MUSIXMATCH:
+                    return "Musixmatch";
+                case LRCRED:
+                    return "lrc.red";
+                case YOULYPLUS:
+                    return "YouLyPlus";
+                case UNISON:
+                    return "Unison";
+                case PAXSENIX:
+                    return "Paxsenix";
+                case BETTERLYRIC:
+                    return "BetterLyric";
                 default:
                     return "LrcLib";
             }
         }
     }
 
-    /** The order for a player - HyperLyrics Enhanced's first two, then ours. */
+    /**
+     * The catalogues in the user's order, minus the ones switched off.
+     *
+     * One list for every player, from the settings page's draggable rows (LockLyrics.sSources).
+     * It used to be built per player - a player's own catalogue first - which a single ordered
+     * list cannot express; the user asked for the list to win. An id this build does not know is
+     * dropped, and a list in which no id is recognised - a setting written before any catalogue
+     * existed - is read as the built-in order rather than as "no online lyrics at all". All of
+     * them switched off is a real answer: the lookup then has nowhere to go, which is what the
+     * user asked for.
+     */
     static List<Src> order(String pkg) {
-        if ("com.netease.cloudmusic".equals(pkg)) {
-            return Arrays.asList(Src.NETEASE, Src.QQ, Src.KUWO, Src.KUGOU, Src.LRCLIB);
+        List<Src> out = new ArrayList<>(7);
+        String off = LockLyrics.sSourcesOff;
+        boolean known = false;
+        for (String id : LockLyrics.sSources.split(",")) {
+            Src src = of(id);
+            if (src == null) {
+                continue;
+            }
+            known = true;
+            if (!listed(off, id)) {
+                out.add(src);
+            }
         }
-        if ("com.kugou.android".equals(pkg) || "com.kugou.android.lite".equals(pkg)) {
-            return Arrays.asList(Src.KUGOU, Src.QQ, Src.NETEASE, Src.KUWO, Src.LRCLIB);
+        if (!known) {
+            out.addAll(DEFAULT);
         }
-        if ("cn.kuwo.player".equals(pkg)) {
-            return Arrays.asList(Src.KUWO, Src.QQ, Src.NETEASE, Src.KUGOU, Src.LRCLIB);
-        }
-        // QQ Music's own and everyone else's: QQ, then NetEase.
-        return Arrays.asList(Src.QQ, Src.NETEASE, Src.KUWO, Src.KUGOU, Src.LRCLIB);
+        return out;
     }
+
+    /** An id from the settings list, or null when this build has no such catalogue. */
+    private static Src of(String id) {
+        switch (id.trim().toLowerCase(java.util.Locale.ROOT)) {
+            case "qq": return Src.QQ;
+            case "netease": return Src.NETEASE;
+            case "musixmatch": return Src.MUSIXMATCH;
+            case "lrcred": return Src.LRCRED;
+            case "youlyplus": return Src.YOULYPLUS;
+            case "unison": return Src.UNISON;
+            case "paxsenix": return Src.PAXSENIX;
+            case "betterlyric": return Src.BETTERLYRIC;
+            case "kuwo": return Src.KUWO;
+            case "kugou": return Src.KUGOU;
+            case "lrclib": return Src.LRCLIB;
+            default: return null;
+        }
+    }
+
+    private static boolean listed(String list, String id) {
+        for (String item : list.split(",")) {
+            if (item.trim().equalsIgnoreCase(id.trim())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** What a setting written before the list existed means, and what the page resets to. */
+    static final List<Src> DEFAULT = Arrays.asList(Src.QQ, Src.NETEASE, Src.MUSIXMATCH,
+            Src.LRCRED, Src.YOULYPLUS, Src.UNISON, Src.PAXSENIX, Src.BETTERLYRIC,
+            Src.KUWO, Src.KUGOU, Src.LRCLIB);
 
     /** The whole lookup's budget, the same as the race it runs in. */
     private static final long BUDGET_MS = 8000L;
+
+    /**
+     * How long a line-timed answer waits for another catalogue to bring word timings.
+     *
+     * The list is the user's order, so the earlier catalogue still decides - unless its lyric
+     * marks lines only and the other one is still out, in which case a few seconds of the budget
+     * are spent on the chance of a karaoke sweep. Past that the line-timed lyric is shown: one
+     * that arrives late is worse than one without a sweep.
+     */
+    private static final long WORD_WAIT_MS = 3000L;
 
     /** The first two in the order, together. Null when neither placed the song. */
     static Found first(final String pkg, final NcmLyrics.Query q) {
         final List<Src> order = order(pkg);
         final Found[] got = new Found[2];
+        final int asking = Math.min(2, order.size());
         final BlockingQueue<Integer> done = new LinkedBlockingQueue<>();
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < asking; i++) {
             final int slot = i;
             Gen.thread("MCLyric" + order.get(i), new Runnable() {
                 @Override
@@ -119,7 +203,9 @@ public final class OnlineLyrics {
         }
         long deadline = android.os.SystemClock.uptimeMillis() + BUDGET_MS;
         boolean[] finished = new boolean[2];
-        for (int n = 0; n < 2; n++) {
+        boolean narrowed = false;
+        int answered = 0;
+        while (answered < asking) {
             long left = deadline - android.os.SystemClock.uptimeMillis();
             if (left <= 0) break;
             Integer slot;
@@ -131,23 +217,66 @@ public final class OnlineLyrics {
             }
             if (slot == null) break;
             finished[slot] = true;
-            // The first in the order decides as soon as it has answered; the second only once
-            // the first has answered with nothing.
-            if (finished[0] && got[0] != null) return got[0];
+            answered++;
+            // The first in the order decides as soon as it answers with word timings.
+            if (finished[0] && got[0] != null && got[0].words) return got[0];
             if (finished[0] && finished[1]) break;
+            // A line-timed first answer holds the turn open only briefly, in case the other
+            // catalogue has this same song with a sweep.
+            if (!narrowed && finished[0] && got[0] != null) {
+                narrowed = true;
+                deadline = Math.min(deadline,
+                        android.os.SystemClock.uptimeMillis() + WORD_WAIT_MS);
+            }
         }
-        // Out of time for the first, or both done: whichever has something.
-        return got[0] != null ? got[0] : got[1];
+        // Out of time for the first, or both done: word timings win over the order, and between
+        // like answers the earlier catalogue does.
+        return better(got[0], got[1]);
     }
+
+    /** Word timings win over the order; between like answers, the earlier catalogue. */
+    private static Found better(Found a, Found b) {
+        if (a != null && a.words) return a;
+        if (b != null && b.words) return b;
+        return a != null ? a : b;
+    }
+
+    /**
+     * The tail's own budget. Each catalogue bounds its own requests, but the tail is now eight
+     * long and a song nothing has would otherwise be asked of every one of them in turn.
+     */
+    private static final long TAIL_BUDGET_MS = 20000L;
 
     /** The rest of the order, one at a time. Null when none of them had it. */
     static Found rest(String pkg, NcmLyrics.Query q) {
         List<Src> order = order(pkg);
+        long deadline = android.os.SystemClock.uptimeMillis() + TAIL_BUDGET_MS;
+        Found line = null;
+        long wordDeadline = 0L;
         for (int i = 2; i < order.size(); i++) {
+            long now = android.os.SystemClock.uptimeMillis();
+            if (now >= deadline) {
+                Xp.log("[MCLyric] tail budget spent after " + (i - 2) + " catalogues");
+                break;
+            }
+            if (wordDeadline > 0L && now >= wordDeadline) break;
             Found f = ask(order.get(i), q);
-            if (f != null) return f;
+            if (f == null) continue;
+            if (f.words) {
+                if (line != null) {
+                    Xp.log("[MCLyric] " + order.get(i) + " has word timings, over "
+                            + line.who());
+                }
+                return f;
+            }
+            // A line-timed find is kept, and the next few seconds are spent looking for the
+            // same song with a sweep before it is the one shown.
+            if (line == null) {
+                line = f;
+                wordDeadline = now + WORD_WAIT_MS;
+            }
         }
-        return null;
+        return line;
     }
 
     /** Where a catalogue's answer is said to be from, as LyricSource numbers its sources. */
@@ -169,6 +298,14 @@ public final class OnlineLyrics {
                     return f == null ? null
                             : new Found(src, f.id, f.body, f.translation, f.roma, f.words);
                 }
+                case YOULYPLUS:
+                    return YouLyPlusLyrics.load(q);
+                case UNISON:
+                    return UnisonLyrics.load(q);
+                case PAXSENIX:
+                    return PaxsenixLyrics.load(q);
+                case BETTERLYRIC:
+                    return BetterLyricLyrics.load(q);
                 case KUWO: {
                     KuwoLyrics.Found f = KuwoLyrics.load(q);
                     return f == null ? null
@@ -180,6 +317,12 @@ public final class OnlineLyrics {
                     WebLyrics.Found f = WebLyrics.load(q, src == Src.KUGOU, src == Src.LRCLIB);
                     return f == null ? null : new Found(src, f.id, f.body, null, null, f.words);
                 }
+                case MUSIXMATCH:
+                    // Richsync, rewritten as yrc - the format the pipeline reads word timings in.
+                    return MusixmatchLyrics.load(q);
+                case LRCRED:
+                    // TTML, which LyricParse's AutoParser already reads.
+                    return CommunityLyrics.load(q);
                 default:
                     return null;
             }

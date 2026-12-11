@@ -65,6 +65,16 @@ public final class LyricSource {
     static final int SRC_KUWO = 9;
     /** LunaBeat's TTML Hub, keyed by the platform's song id like the AMLL database. */
     static final int SRC_HUB = 10;
+    /** lrc.red, Apple Music TTML filed by ISRC and matched here by title, artist and length. */
+    static final int SRC_LRCRED = 11;
+    /** Musixmatch, word-timed richsync, rewritten as yrc on the way in. */
+    static final int SRC_MUSIXMATCH = 12;
+
+    /** The community catalogues after Musixmatch, in the order the settings page lists them. */
+    static final int SRC_YOULYPLUS = 13;
+    static final int SRC_UNISON = 14;
+    static final int SRC_PAXSENIX = 15;
+    static final int SRC_BETTERLYRIC = 16;
 
     interface Callback {
         /**
@@ -1532,16 +1542,18 @@ public final class LyricSource {
     }
 
     /**
-     * By name, from the first two catalogues in this player's order - QQ Music and NetEase for
-     * most players. See OnlineLyrics.
+     * By name, from the first two catalogues in the user's order (see OnlineLyrics).
      */
     private static void online(String pkg, NcmLyrics.Query q, Rows r) {
         String before = r.why;
         try {
             OnlineLyrics.Found f = OnlineLyrics.first(pkg, q);
             if (f == null) {
-                r.why = join(before, "no match on " + OnlineLyrics.describe(pkg).split(">")[0]
-                        + " or " + OnlineLyrics.describe(pkg).split(">")[1]);
+                // The settings list can hold as few as one catalogue, so the second name is not
+                // always there to be said.
+                String[] asked = OnlineLyrics.describe(pkg).split(">");
+                r.why = join(before, "no match on " + asked[0]
+                        + (asked.length > 1 ? " or " + asked[1] : ""));
                 return;
             }
             take(f, r, before);

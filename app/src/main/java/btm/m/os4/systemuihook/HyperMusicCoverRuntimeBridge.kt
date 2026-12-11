@@ -202,6 +202,11 @@ object HyperMusicCoverRuntimeBridge {
         send("lyrichdr") { putExtra("on", prefs.getBoolean("lockscreen_music_lyrics_hdr_enabled", false)) }
         send("lyrickeep") { putExtra("on", prefs.getBoolean("lockscreen_music_lyrics_keep_screen_on", false)) }
         send("lyriconline") { putExtra("on", s.lyricsOnline) }
+        val sources = readMusicLockscreenLyricSourceSettings(prefs)
+        send("lyricsource") {
+            putExtra("order", sources.order.joinToString(","))
+            putExtra("off", sources.off.joinToString(","))
+        }
         send("lyrictrans") { putExtra("on", s.lyricsTranslation) }
         send("lyricroma") { putExtra("on", s.lyricsRomanization) }
         send("lyricalign") { putExtra("v", s.lyricsAlign) }
