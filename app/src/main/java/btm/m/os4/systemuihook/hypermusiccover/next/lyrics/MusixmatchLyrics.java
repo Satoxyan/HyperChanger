@@ -65,6 +65,18 @@ final class MusixmatchLyrics {
 
     private static volatile String sToken;
     private static String sGuid = UUID.randomUUID().toString();
+    /**
+     * The guid and token the requests are made with, kept on disk.
+     *
+     * token.get is the one call Musixmatch challenges, and it challenges it on frequency alone:
+     * the same request that answers with a token answers "captcha" when it comes too soon, and a
+     * challenged lookup has no lyric at all. A pair is bound to its guid, so both are stored
+     * together and reused across processes - a pair that has gone stale costs nothing, because a
+     * 401 on any request drops it and the retry asks for a new one.
+     */
+    private static final String TOKEN_FILE = "hyperchanger_hmc_musixmatch.json";
+    /** The pair was read from disk (or found to be absent) already, so it is not reread. */
+    private static boolean sIdentityRead;
 
     /** The lyric for this song, or null. Blocking; the caller is a lookup thread. */
     static OnlineLyrics.Found load(NcmLyrics.Query q) {
@@ -75,7 +87,7 @@ final class MusixmatchLyrics {
             try {
                 String secret = SECRET;
                 if (attempt > 0) {
-                    sToken = null;
+                    dropIdentity();
                 }
                 String token = token(secret);
                 String search = APIC + "track.search?app_id=" + APP_ID + "&format=json"
@@ -83,7 +95,7 @@ final class MusixmatchLyrics {
                         + "&q_artist=" + enc(NcmLyrics.firstArtist(q.artist))
                         + "&f_has_lyrics=true&page_size=10"
                         + "&usertoken=" + enc(token);
-                org.json.JSONObject data = json(signed(search, secret));
+                org.json.JSONObject data = call(search, secret);
                 if (data == null) {
                     return null;
                 }
@@ -122,7 +134,7 @@ final class MusixmatchLyrics {
                         String.valueOf(id), yrc, null, null, words);
             } catch (Throwable t) {
                 Xp.w("[MCMusixmatch] attempt " + (attempt + 1) + " failed: " + t);
-                sToken = null;
+                dropIdentity();
             }
         }
         return null;
@@ -141,22 +153,92 @@ final class MusixmatchLyrics {
     }
 
     private static String token(String secret) throws Exception {
+        readIdentity();
         String cached = sToken;
         if (cached != null) {
             return cached;
         }
         String url = APIC + "token.get?app_id=" + APP_ID + "&guid=" + enc(sGuid)
                 + "&format=json";
-        org.json.JSONObject data = json(signed(url, secret));
-        org.json.JSONObject body = data == null ? null
-                : data.optJSONObject("message") == null ? null
-                : data.getJSONObject("message").optJSONObject("body");
+        org.json.JSONObject data = call(url, secret);
+        org.json.JSONObject message = data == null ? null : data.optJSONObject("message");
+        org.json.JSONObject body = message == null ? null : message.optJSONObject("body");
         String token = body == null ? null : body.optString("user_token", null);
         if (token == null || token.isEmpty()) {
-            throw new IllegalStateException("no user token");
+            // The status and hint are the whole diagnosis: 401 "captcha" is the challenge, not
+            // a bug, and it is why this catalogue can go quiet for a while.
+            org.json.JSONObject header = message == null ? null : message.optJSONObject("header");
+            throw new IllegalStateException("no user token"
+                    + (header == null ? "" : ": " + header.optInt("status_code", 0)
+                    + " " + header.optString("hint", "")));
         }
         sToken = token;
+        storeIdentity();
         return token;
+    }
+
+    // ------------------------------------------------------------- identity on disk
+
+    /** Reads the kept guid and token once per process, when they are still fresh. */
+    private static void readIdentity() {
+        if (sIdentityRead) {
+            return;
+        }
+        sIdentityRead = true;
+        try {
+            java.io.File f = identityFile();
+            if (f == null || !f.isFile()) {
+                return;
+            }
+            org.json.JSONObject o = new org.json.JSONObject(
+                    new String(java.nio.file.Files.readAllBytes(f.toPath()), "UTF-8"));
+            String guid = o.optString("guid", "");
+            String token = o.optString("token", "");
+            if (guid.isEmpty() || token.isEmpty()) {
+                return;
+            }
+            sGuid = guid;
+            sToken = token;
+        } catch (Throwable t) {
+            Xp.d(TAG + "no kept token: " + t);
+        }
+    }
+
+    private static void storeIdentity() {
+        try {
+            java.io.File f = identityFile();
+            if (f == null) {
+                return;
+            }
+            org.json.JSONObject o = new org.json.JSONObject();
+            o.put("guid", sGuid);
+            o.put("token", sToken);
+            o.put("ts", System.currentTimeMillis());
+            java.nio.file.Files.write(f.toPath(), o.toString().getBytes("UTF-8"));
+        } catch (Throwable t) {
+            Xp.d(TAG + "token not kept: " + t);
+        }
+    }
+
+    /** The pair dropped: the next request asks for a new one, and the old one is not retried. */
+    private static void dropIdentity() {
+        sToken = null;
+        try {
+            java.io.File f = identityFile();
+            if (f != null) {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+            }
+        } catch (Throwable t) {
+            Xp.d(TAG + "token not dropped: " + t);
+        }
+    }
+
+    /** The module's own process directory, which outlives a SystemUI restart. */
+    private static java.io.File identityFile() {
+        android.content.Context ctx = btm.m.os4.systemuihook.hypermusiccover.next.Main.sAppCtx;
+        java.io.File dir = ctx == null ? null : ctx.getFilesDir();
+        return dir == null ? null : new java.io.File(dir, TOKEN_FILE);
     }
 
     /** `url` with the date and an HMAC-SHA256 signature over both, as the player sends it. */
@@ -171,6 +253,25 @@ final class MusixmatchLyrics {
                 mac.doFinal(message.getBytes("UTF-8")));
         return normalized + "&signature=" + URLEncoder.encode(signature, "UTF-8").replace("+", "%2B")
                 + "&signature_protocol=sha256";
+    }
+
+    /**
+     * One signed request, answered.
+     *
+     * The signature goes on the URL, and the URL is what has to be fetched - it is not the
+     * answer. This used to hand the URL to the JSON parser and take its null as a failed token,
+     * so no request was ever made: an attempt took 19ms and said "no user token".
+     *
+     * The browser-shaped agent and accept header are the ones the reverse-engineered web
+     * signing uses; apic answers them.
+     */
+    private static org.json.JSONObject call(String url, String secret) throws Exception {
+        Http.Raw raw = Http.request(signed(url, secret), TAG, null,
+                "User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+                        + " (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                "Accept", "application/json, text/plain, */*",
+                "Accept-Language", "en-US,en;q=0.9");
+        return raw == null ? null : json(raw.text());
     }
 
     // ---------------------------------------------------------------- query
@@ -222,13 +323,13 @@ final class MusixmatchLyrics {
                                 String holder, String field) throws Exception {
         String url = APIC + endpoint + "?app_id=" + APP_ID + "&format=json"
                 + "&track_id=" + trackId + "&usertoken=" + enc(token);
-        org.json.JSONObject data = json(signed(url, secret));
+        org.json.JSONObject data = call(url, secret);
         if (data == null) {
             return null;
         }
         int status = status(data);
         if (status == 401 || status == 402) {
-            sToken = null;
+            dropIdentity();
             return null;
         }
         org.json.JSONObject message = data.optJSONObject("message");
@@ -261,16 +362,24 @@ final class MusixmatchLyrics {
                 continue;
             }
             List<TimedText.Word> words = new ArrayList<>();
+            // richsync marks a gap with a word that is only a space, and the space is part of
+            // the line: dropping it (its trim is empty) ran the words together on screen -
+            // "Bersilangsuaradikepala". The gap is carried onto the word after it instead, so
+            // the line reads as it was sung while every word keeps its own time.
+            boolean gap = false;
             org.json.JSONArray rows = entry.optJSONArray("l");
             if (rows != null) {
                 for (int j = 0; j < rows.length(); j++) {
                     org.json.JSONObject row = rows.optJSONObject(j);
-                    String c = row == null ? "" : row.optString("c", "").trim();
-                    if (c.isEmpty()) {
+                    String c = row == null ? "" : row.optString("c", "");
+                    if (c.trim().isEmpty()) {
+                        gap = !words.isEmpty();
                         continue;
                     }
                     long at = start + Math.round(row.optDouble("o", 0d) * 1000d);
-                    words.add(new TimedText.Word(at, at, c));
+                    words.add(new TimedText.Word(at, at,
+                            gap && !words.isEmpty() ? " " + c.trim() : c.trim()));
+                    gap = false;
                 }
             } else {
                 org.json.JSONArray chars = entry.optJSONArray("c");
@@ -283,7 +392,8 @@ final class MusixmatchLyrics {
                     }
                     String c = ch.optString("t", "");
                     if (" ".equals(c)) {
-                        flush(words, word, start, offset);
+                        flush(words, word, start, offset, gap);
+                        gap = !words.isEmpty();
                         offset = Long.MIN_VALUE;
                     } else {
                         if (offset == Long.MIN_VALUE) {
@@ -292,7 +402,7 @@ final class MusixmatchLyrics {
                         word.append(c);
                     }
                 }
-                flush(words, word, start, offset);
+                flush(words, word, start, offset, gap);
             }
             if (words.isEmpty()) {
                 continue;
@@ -304,12 +414,13 @@ final class MusixmatchLyrics {
     }
 
     private static void flush(List<TimedText.Word> words, StringBuilder word, long start,
-                              long offset) {
+                              long offset, boolean gap) {
         if (word.length() == 0) {
             return;
         }
         long at = offset == Long.MIN_VALUE ? start : start + offset;
-        words.add(new TimedText.Word(at, at, word.toString()));
+        words.add(new TimedText.Word(at, at,
+                gap && !words.isEmpty() ? " " + word : word.toString()));
         word.setLength(0);
     }
 

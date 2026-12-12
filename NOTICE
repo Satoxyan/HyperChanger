@@ -55,7 +55,9 @@ kushagrasinghx/BitChord. YouLyPlusLyrics, UnisonLyrics, PaxsenixLyrics and
 BetterLyricLyrics are ports of the corresponding providers in the Quickshell
 lyric script used as this project's reference. GPLv3 section 13 and
 AGPLv3 section 13 permit combination without relicensing those portions.
-The complete GPLv3 text is bundled as HyperMusicCover-GPL-3.0.txt.
+The complete GPLv3 text is bundled as HyperMusicCover-GPL-3.0.txt. The lock screen lyric
+face is a display font the project supplies itself and bundles under assets/fonts/; it is
+not part of any upstream project's licensed material.
 AppleLyrics credits the Apple Music approach from Proify and Tomakino's
 LyricProvider (Apache-2.0). accompanist-lyrics-core retains Apache-2.0.
 The material-color-utilities dependency is from MaterialKolor (Apache-2.0).

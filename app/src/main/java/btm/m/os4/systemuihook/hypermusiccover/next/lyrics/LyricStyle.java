@@ -19,11 +19,11 @@ public final class LyricStyle {
      *
      * Every one of these was a slider. The two sizes are again (the 歌词外观 page, 2026-10-22),
      * saved and read back; the other four have no row and loadState does not read them. They
-     * are the values this shipped with, except the weight, which comes down from 600 to 500 -
-     * the one that was worth changing on the way past. The backing vocal's 17sp is the size it
-     * always had beside the 25sp lead. `op lyricstyle` still moves all six for the session.
+     * are the values this shipped with. The weight is 800 now, the ExtraBold step BitChord sets
+     * its own lyrics in (see LyricFont). The backing vocal's 17sp is the size it always had
+     * beside the 25sp lead. `op lyricstyle` still moves all six for the session.
      */
-    static final LyricStyle DEFAULT = new LyricStyle(1f, 0.5f, 30f, 25f, 17f, 500);
+    static final LyricStyle DEFAULT = new LyricStyle(1f, 0.5f, 30f, 25f, 17f, 800);
 
     /** The band's height as a share of the room, MIN_FILL..1; never under MIN_ROWS rows. */
     public final float fill;
@@ -58,8 +58,9 @@ public final class LyricStyle {
         else if ("size".equals(key)) size = clamp(value, 18f, 36f);
         else if ("bgsize".equals(key)) bgSize = clamp(value, 10f, 30f);
         else if ("weight".equals(key)) {
-            // MiSans VF, the lock screen's font, has a weight axis that ends at 700.
-            fontWeight = Math.max(300, Math.min(700, Math.round(value / 100f) * 100));
+            // The bundled cuts run 400..800, the steps BitChord's own family has; the
+            // system face, the fallback, ends at 700 and is synthesised past it.
+            fontWeight = Math.max(300, Math.min(900, Math.round(value / 100f) * 100));
         } else return this;
         if (f == fill && p == pos && side == sideDp
                 && size == sizeSp && bgSize == bgSizeSp && fontWeight == weight) return this;

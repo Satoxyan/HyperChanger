@@ -241,42 +241,106 @@ public final class OnlineLyrics {
         return a != null ? a : b;
     }
 
-    /**
-     * The tail's own budget. Each catalogue bounds its own requests, but the tail is now eight
-     * long and a song nothing has would otherwise be asked of every one of them in turn.
-     */
+    /** The tail's own budget. Every catalogue there is asked at once now, so this is the wait. */
     private static final long TAIL_BUDGET_MS = 20000L;
 
-    /** The rest of the order, one at a time. Null when none of them had it. */
+    /**
+     * How long the tail is given to beat a line-timed answer with word timings before that
+     * answer is the one shown. The first stage already spent up to three seconds on the same
+     * question, and the whole lookup has eight.
+     */
+    private static final long WORD_UPGRADE_MS = 3000L;
+
+    /** The rest of the order, all at once. Null when none of them had it. */
     static Found rest(String pkg, NcmLyrics.Query q) {
-        List<Src> order = order(pkg);
-        long deadline = android.os.SystemClock.uptimeMillis() + TAIL_BUDGET_MS;
-        Found line = null;
-        long wordDeadline = 0L;
-        for (int i = 2; i < order.size(); i++) {
-            long now = android.os.SystemClock.uptimeMillis();
-            if (now >= deadline) {
-                Xp.log("[MCLyric] tail budget spent after " + (i - 2) + " catalogues");
+        return tail(pkg, q, TAIL_BUDGET_MS, false);
+    }
+
+    /** The rest of the order, asked only for word timings: null when none of them has any. */
+    static Found words(String pkg, NcmLyrics.Query q) {
+        return tail(pkg, q, WORD_UPGRADE_MS, true);
+    }
+
+    /**
+     * Everything after the first two, in parallel, and the best answer among them.
+     *
+     * The tail used to be asked one catalogue at a time and stopped at the first answer, which
+     * meant a line-timed catalogue placed ahead of a word-timed one ended the search before the
+     * word-timed one was even asked: with lrc.red's line-timed "Menit Tambahan" first in the
+     * user's order, Musixmatch's richsync never ran. Asked together, a word-timed answer is
+     * taken as soon as every catalogue ahead of it has answered - so the order still decides
+     * between two word-timed answers - and a line-timed one is only the fallback.
+     */
+    private static Found tail(String pkg, NcmLyrics.Query q, long budgetMs, boolean wordsOnly) {
+        final List<Src> order = order(pkg);
+        final int from = 2;
+        if (order.size() <= from) return null;
+        final Found[] got = new Found[order.size()];
+        final boolean[] finished = new boolean[order.size()];
+        final BlockingQueue<Integer> done = new LinkedBlockingQueue<>();
+        for (int i = from; i < order.size(); i++) {
+            final int slot = i;
+            Gen.thread("MCLyric" + order.get(i), new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        got[slot] = ask(order.get(slot), q);
+                    } finally {
+                        done.offer(slot);
+                    }
+                }
+            }, () -> done.offer(slot));
+        }
+        long deadline = android.os.SystemClock.uptimeMillis() + budgetMs;
+        int pending = order.size() - from;
+        while (pending > 0) {
+            long left = deadline - android.os.SystemClock.uptimeMillis();
+            if (left <= 0) break;
+            Integer slot;
+            try {
+                slot = done.poll(left, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
                 break;
             }
-            if (wordDeadline > 0L && now >= wordDeadline) break;
-            Found f = ask(order.get(i), q);
-            if (f == null) continue;
-            if (f.words) {
-                if (line != null) {
-                    Xp.log("[MCLyric] " + order.get(i) + " has word timings, over "
-                            + line.who());
-                }
-                return f;
-            }
-            // A line-timed find is kept, and the next few seconds are spent looking for the
-            // same song with a sweep before it is the one shown.
-            if (line == null) {
-                line = f;
-                wordDeadline = now + WORD_WAIT_MS;
-            }
+            if (slot == null) break;
+            pending--;
+            finished[slot] = true;
+            Found ready = settled(got, finished, from, pending == 0, wordsOnly);
+            if (ready != null) return ready;
         }
-        return line;
+        return last(got, from, wordsOnly);
+    }
+
+    /**
+     * The answer the order has settled on, or null while a better-placed one may still arrive.
+     *
+     * A word-timed answer is only final once every catalogue ahead of it has spoken, which is
+     * what keeps the list the user arranged in charge when two of them have word timings.
+     */
+    private static Found settled(Found[] got, boolean[] finished, int from,
+                                 boolean allDone, boolean wordsOnly) {
+        Found line = null;
+        for (int i = from; i < got.length; i++) {
+            if (!finished[i]) break;
+            Found f = got[i];
+            if (f == null) continue;
+            if (f.words) return f;
+            if (line == null) line = f;
+        }
+        return allDone && !wordsOnly ? line : null;
+    }
+
+    /** At the deadline: the best word-timed answer anywhere, else the earliest line-timed one. */
+    private static Found last(Found[] got, int from, boolean wordsOnly) {
+        Found line = null;
+        for (int i = from; i < got.length; i++) {
+            Found f = got[i];
+            if (f == null) continue;
+            if (f.words) return f;
+            if (line == null) line = f;
+        }
+        return wordsOnly ? null : line;
     }
 
     /** Where a catalogue's answer is said to be from, as LyricSource numbers its sources. */

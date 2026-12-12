@@ -1369,13 +1369,8 @@ public final class LockLyrics {
                 sHolding = false;
                 v.setKeepScreenOn(false);
             }
-            watchProximity(false);
             if (v.getParent() instanceof ViewGroup) ((ViewGroup) v.getParent()).removeView(v);
         }
-        // With no page up the proximity listener is still Gen's, and the sweep takes it; its
-        // latch has to go with it.
-        sProximity = null;
-        sCovered = false;
         // The window last: it is a window of its own when the HDR switch is on, and it is not
         // reachable through the keyguard's tree.
         LyricWindow.remove();
@@ -1436,8 +1431,6 @@ public final class LockLyrics {
             sHolding = false;
             v.setKeepScreenOn(false);
         }
-        // With no view the tick stops and would never let the sensor go.
-        watchProximity(false);
         if (LyricWindow.owns(v)) {
             // Parked, not removed: the next entry takes the same window back without adding one.
             LyricWindow.park();
@@ -1819,10 +1812,7 @@ public final class LockLyrics {
         public void run() {
             LyricView v = sView;
             sTicking = v != null && v.isAttachedToWindow();
-            if (!sTicking) {
-                watchProximity(false);
-                return;
-            }
+            if (!sTicking) return;
             long delay = 1000L;
             holdScreen(v);
             updateHdr();
@@ -2174,6 +2164,12 @@ public final class LockLyrics {
      * SystemUI puts the phone to sleep on a clock. The view's flag becomes FLAG_KEEP_SCREEN_ON on
      * that same window, for which the window manager holds a screen wake lock - and a held wake
      * lock outranks a user activity timeout. Nothing is faked as a touch.
+     *
+     * No sensor of this feature's is registered for the pocket case. It used to listen to the
+     * proximity sensor and let go when the phone was covered - and HyperOS's AudioService follows
+     * that same sensor (Audio_ProxState): while the flag was held, this phone's top speaker went
+     * silent. The system's own pocket handling still turns the display off when covered, and the
+     * tick lets go as soon as the display is not interactive.
      */
     private static void holdScreen(LyricView v) {
         // NOT in a doze, and this is the one that has to be got right: setKeepScreenOn on this
@@ -2181,57 +2177,17 @@ public final class LockLyrics {
         // it while the display is dozing takes a screen wake lock and pulls the phone out of the
         // AOD at full brightness. Called from the tick, which never stops, so this would have
         // fired within a second of the screen going off.
-        boolean asked = sKeepOn && wantsShown() && !inHeldAod()
+        // Not in a pocket or face down either: the system's own pocket handling turns the display
+        // off there, and the tick releases the hold as soon as it is not interactive. No sensor
+        // of ours is registered for that: HyperOS's AudioService tracks the proximity state
+        // (Audio_ProxState) and switches audio over with it, which left this phone's top speaker
+        // silent for as long as the flag was held - see the note on holdScreen above.
+        boolean want = sKeepOn && wantsShown() && !inHeldAod()
                 && !sLines.isEmpty() && playing();
-        // Not in a pocket or face down: with nothing to stop it, a song playing kept the screen
-        // lit and the lyrics drawing at 60Hz wherever the phone was put, for as long as it
-        // played. Covered, the lock screen's own 10s timeout takes it again.
-        watchProximity(asked);
-        boolean want = asked && !sCovered;
         if (want == sHolding) return;
         sHolding = want;
         v.setKeepScreenOn(want);
         Xp.log(TAG + (want ? "holding the screen on" : "screen may sleep again"));
-    }
-
-    private static android.hardware.SensorEventListener sProximity;
-    /** The proximity sensor reads near: the phone is in a pocket or face down. */
-    private static boolean sCovered;
-
-    /** Listens only while the screen is being held, so a sleeping phone keeps no sensor on. */
-    private static void watchProximity(boolean on) {
-        if (on == (sProximity != null)) return;
-        android.hardware.SensorManager sm = Main.sAppCtx == null ? null
-                : Main.sAppCtx.getSystemService(android.hardware.SensorManager.class);
-        if (sm == null) return;
-        if (!on) {
-            Gen.unsensorListener(sm, sProximity);
-            sProximity = null;
-            sCovered = false;
-            return;
-        }
-        final android.hardware.Sensor sensor =
-                sm.getDefaultSensor(android.hardware.Sensor.TYPE_PROXIMITY);
-        if (sensor == null) return;
-        sProximity = new android.hardware.SensorEventListener() {
-            @Override
-            public void onSensorChanged(android.hardware.SensorEvent e) {
-                // As the power manager reads it: near is anything short of the range, up to 5cm.
-                float d = e.values[0];
-                boolean near = d >= 0f && d < Math.min(sensor.getMaximumRange(), 5f);
-                if (near == sCovered) return;
-                sCovered = near;
-                Xp.log(TAG + "proximity " + (near ? "covered" : "clear"));
-                LyricView v = sView;
-                if (v != null) holdScreen(v);
-            }
-
-            @Override
-            public void onAccuracyChanged(android.hardware.Sensor s, int accuracy) {
-            }
-        };
-        Gen.sensorListener(sm, sProximity, sensor,
-                android.hardware.SensorManager.SENSOR_DELAY_NORMAL, Main.main());
     }
 
     /** Whether the singing words should be drawn in HDR right now. */
