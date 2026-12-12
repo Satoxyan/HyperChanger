@@ -4,6 +4,7 @@ package btm.m.os4.systemuihook.hypermusiccover.next.lyrics;
 
 import android.graphics.Typeface;
 
+import btm.m.os4.systemuihook.hypermusiccover.next.Gen;
 import btm.m.os4.systemuihook.hypermusiccover.next.Main;
 import btm.m.os4.systemuihook.hypermusiccover.next.Xp;
 
@@ -16,7 +17,7 @@ import btm.m.os4.systemuihook.hypermusiccover.next.Xp;
  * through the module's package rather than this process's own, because the lyrics are drawn
  * inside SystemUI: the same package-context route the lock screen's clock resources use.
  */
-final class LyricFont {
+public final class LyricFont {
 
     private LyricFont() {
     }
@@ -38,7 +39,29 @@ final class LyricFont {
     /** One built face per cut; every lyric paint asks for one of a handful. */
     private static final Typeface[] CACHE = new Typeface[CUTS.length];
     /** Set when the assets cannot be opened at all, so the miss is logged once, not per line. */
-    private static boolean sFallback;
+    private static volatile boolean sFallback;
+    /** Set once every cut is in the cache; see preload. */
+    private static volatile boolean sWarm;
+
+    /**
+     * Builds every cut on a thread of its own, once.
+     *
+     * The first frame with lyrics on it asks for two cuts at once - the line's 800 and the
+     * translation's and backing vocal's 700 - and each is a 2MB asset parsed out of the module's
+     * APK. On the main thread that is the frame the cover comes up on, which is where an ANR is
+     * made. Called from the host's boot, the first moment there is a Context to read the cut
+     * through; [of] still builds one by itself when this has not finished yet.
+     */
+    public static void preload() {
+        if (sWarm) return;
+        Gen.thread("MCLyricFont", new Runnable() {
+            @Override
+            public void run() {
+                for (int i = 0; i < CUTS.length; i++) of(FIRST_STEP + i * 100);
+                sWarm = true;
+            }
+        });
+    }
 
     /** The lyric face at [weight], 400..900, or the system's nearest when it cannot be loaded. */
     static Typeface of(int weight) {
@@ -51,21 +74,25 @@ final class LyricFont {
             }
         }
         Typeface made = build(step, weight);
+        if (made == null) {
+            // No Context yet: a face for this frame, not this cut's answer for good.
+            return Typeface.create(Typeface.DEFAULT, weight, false);
+        }
         synchronized (CACHE) {
             CACHE[step] = made;
         }
         return made;
     }
 
+    /** The cut's face, or null while there is no Context to read it through. */
     private static Typeface build(int step, int weight) {
         if (!sFallback) {
+            android.content.Context ctx = Main.sAppCtx;
+            if (ctx == null) return null;
             try {
-                android.content.Context ctx = Main.sAppCtx;
-                if (ctx != null) {
-                    android.content.Context module = ctx.createPackageContext(MODULE,
-                            android.content.Context.CONTEXT_IGNORE_SECURITY);
-                    return Typeface.createFromAsset(module.getAssets(), CUTS[step]);
-                }
+                android.content.Context module = ctx.createPackageContext(MODULE,
+                        android.content.Context.CONTEXT_IGNORE_SECURITY);
+                return Typeface.createFromAsset(module.getAssets(), CUTS[step]);
             } catch (Throwable t) {
                 sFallback = true;
                 Xp.w(TAG + "lyric font unavailable, using the system face: " + t);

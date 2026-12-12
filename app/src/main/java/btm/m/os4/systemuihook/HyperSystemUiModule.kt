@@ -2009,7 +2009,18 @@ class HyperSystemUiModule : XposedModule() {
                 preferences.registerOnSharedPreferenceChangeListener(listener)
                 controlCenterPreferenceListenerInstalled = true
             }
-            check(installed) { "Control-center edit button methods were not found" }
+            if (!installed) {
+                // Expected while the plugin has not published its controller methods yet. The
+                // scheduled retries cover it; throwing here built a stack trace per attempt while
+                // the scheduler kept calling back into the plugin-load path.
+                btm.m.os4.systemuihook.HookModuleLogger.log(
+                    this,
+                    Log.DEBUG,
+                    TAG,
+                    "Control-center edit button methods were not found",
+                )
+                return@runCatching false
+            }
             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Installed control-center edit button visibility hook")
             true
         }.onFailure { error ->
@@ -3108,23 +3119,76 @@ class HyperSystemUiModule : XposedModule() {
         }
     }
 
+    /**
+     * Every ClassLoader.loadClass guard rides one interception per arity.
+     *
+     * Three independent guards used to stack three hook bridges on this method, and it is the
+     * hottest call in SystemUI. The SCREEN_OFF/AOD ANR dumps show those bridges compounded at
+     * every level of one nested AOD class lookup, so keep exactly one bridge and iterate here.
+     */
+    private fun addClassLoadGuard(guard: (Class<*>) -> Unit) {
+        val install = synchronized(classLoadGuardLock) {
+            classLoadGuards += guard
+            if (classLoadDispatchInstalled) {
+                false
+            } else {
+                classLoadDispatchInstalled = true
+                true
+            }
+        }
+        if (!install) return
+        runCatching {
+            val oneArg = ClassLoader::class.java.getMethod("loadClass", String::class.java)
+            // ClassLoader.loadClass(String, boolean) is protected on Android. Looking it up with
+            // getMethod() throws, which leaves loads that resolve through it undiscovered.
+            val twoArg = ClassLoader::class.java.getDeclaredMethod(
+                "loadClass",
+                String::class.java,
+                Boolean::class.javaPrimitiveType,
+            ).apply { isAccessible = true }
+            listOf("hyperchanger:class-load" to oneArg, "hyperchanger:class-load-resolve" to twoArg)
+                .forEach { (id, method) ->
+                    hook(method)
+                        .setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId(id)
+                        .intercept { chain ->
+                            val loadedClass = chain.proceed() as? Class<*> ?: return@intercept null
+                            val guards = classLoadGuards
+                            for (index in guards.indices) {
+                                // A failing observer must not fail the class load it rode in on.
+                                runCatching { guards[index](loadedClass) }.onFailure { error ->
+                                    btm.m.os4.systemuihook.HookModuleLogger.log(
+                                        this,
+                                        Log.DEBUG,
+                                        TAG,
+                                        "Class-load guard $index failed for ${loadedClass.name}",
+                                        error,
+                                    )
+                                }
+                            }
+                            loadedClass
+                        }
+                }
+        }.onFailure { error ->
+            synchronized(classLoadGuardLock) { classLoadDispatchInstalled = false }
+            btm.m.os4.systemuihook.HookModuleLogger.log(
+                this,
+                Log.ERROR,
+                TAG,
+                "Could not install the ClassLoader.loadClass guard chain",
+                error,
+            )
+        }
+    }
+
     private fun installSoftGlassThemeClassLoadGuard(preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.GLASS)) return
-        runCatching {
-            hook(ClassLoader::class.java.getMethod("loadClass", String::class.java))
-                .setExceptionMode(ExceptionMode.PROTECTIVE)
-                .setId("soft-glass-theme:plugin-class-load")
-                .intercept { chain ->
-                    val result = chain.proceed()
-                    if (result is Class<*> && result.name == MIUI_THEME_UTILS_CLASS) {
-                        installSoftGlassThemePluginClass(result, preferences)
-                    }
-                    result
-                }
-            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Installed plugin ThemeUtils class-load guard")
-        }.onFailure { error ->
-            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not install plugin ThemeUtils class-load guard", error)
+        addClassLoadGuard { loadedClass ->
+            if (loadedClass.name == MIUI_THEME_UTILS_CLASS) {
+                installSoftGlassThemePluginClass(loadedClass, preferences)
+            }
         }
+        btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Installed plugin ThemeUtils class-load guard")
     }
 
     private fun installSoftGlassThemePluginClass(
@@ -3858,16 +3922,13 @@ class HyperSystemUiModule : XposedModule() {
         systemUiClassLoader: ClassLoader,
     ) {
         runCatching {
-            val loadClassMethod = ClassLoader::class.java.getMethod("loadClass", String::class.java)
-            // ClassLoader.loadClass(String, boolean) is protected on Android.  Looking it up
-            // with getMethod() throws before either discovery hook is installed, which leaves
-            // lazily loaded SystemUI plugin classes invisible to the module.
-            val loadClassWithResolveMethod = ClassLoader::class.java.getDeclaredMethod(
-                "loadClass",
-                String::class.java,
-                Boolean::class.javaPrimitiveType,
-            ).apply { isAccessible = true }
             fun handleLoadedClass(loadedClass: Class<*>) {
+                // Every observer below targets com.*/miui.* classes only. Plugin startup loads
+                // thousands of boot-classpath classes; filtering them by name here keeps the
+                // discovery fan-out out of that path, which showed up in the SCREEN_OFF/ON ANR
+                // traces as nested ClassLoader.loadClass interceptions.
+                val loadedName = loadedClass.name
+                if (!loadedName.startsWith("com.") && !loadedName.startsWith("miui.")) return
                 if (controlCenterClassDiscoveryInProgress.get() == true) return
                 controlCenterClassDiscoveryInProgress.set(true)
                 try {
@@ -3875,13 +3936,17 @@ class HyperSystemUiModule : XposedModule() {
                 notificationHooks.onClassLoaded(loadedClass, preferences)
                 islandSmoothingHook.onClassLoaded(loadedClass, preferences)
                 lockscreenFaceUnlockHook.onClassLoaded(loadedClass)
-                if ((loadedClass.name == CONTROL_CENTER_EDIT_BUTTON_CONTROLLER_CLASS ||
-                    loadedClass.name == CONTROL_CENTER_CONTENT_DISTRIBUTOR_CLASS ||
-                    loadedClass.name == CONTROL_CENTER_MAIN_PANEL_CONTROLLER_CLASS ||
-                    loadedClass.name == CONTROL_CENTER_EXPAND_CONTROLLER_CLASS ||
-                    loadedClass.name == CONTROL_CENTER_HEADER_CONTROLLER_CLASS ||
-                    loadedClass.name == CONTROL_CENTER_TOUCH_CONTROLLER_CLASS ||
-                    loadedClass.name == CONTROL_CENTER_EVENT_HANDLER_CLASS) &&
+                if ((loadedName == CONTROL_CENTER_EDIT_BUTTON_CONTROLLER_CLASS ||
+                    loadedName == CONTROL_CENTER_CONTENT_DISTRIBUTOR_CLASS ||
+                    loadedName == CONTROL_CENTER_MAIN_PANEL_CONTROLLER_CLASS ||
+                    loadedName == CONTROL_CENTER_EXPAND_CONTROLLER_CLASS ||
+                    loadedName == CONTROL_CENTER_HEADER_CONTROLLER_CLASS ||
+                    loadedName == CONTROL_CENTER_TOUCH_CONTROLLER_CLASS ||
+                    loadedName == CONTROL_CENTER_EVENT_HANDLER_CLASS) &&
+                    // One discovery pass per loaded class: a failed pass used to re-run
+                    // reflection scans and stack-trace logging on every later load of the same
+                    // class, straight inside the plugin-load transaction.
+                    controlCenterLoadDiscoveryClasses.add(loadedClass) &&
                     (!controlCenterEditButtonHookInstalled || !controlCenterContentDistributorHookInstalled ||
                         !controlCenterTopButtonsHookInstalled || !controlCenterExpandLifecycleHookInstalled ||
                         !controlCenterHeaderLifecycleHookInstalled ||
@@ -3950,22 +4015,7 @@ class HyperSystemUiModule : XposedModule() {
                     controlCenterClassDiscoveryInProgress.remove()
                 }
             }
-            hook(loadClassMethod)
-                .setExceptionMode(ExceptionMode.PROTECTIVE)
-                .setId("dynamic-island-class-discovery")
-                .intercept { chain ->
-                    val loadedClass = chain.proceed() as? Class<*> ?: return@intercept null
-                    handleLoadedClass(loadedClass)
-                    loadedClass
-                }
-            hook(loadClassWithResolveMethod)
-                .setExceptionMode(ExceptionMode.PROTECTIVE)
-                .setId("dynamic-island-class-discovery-resolve")
-                .intercept { chain ->
-                    val loadedClass = chain.proceed() as? Class<*> ?: return@intercept null
-                    handleLoadedClass(loadedClass)
-                    loadedClass
-                }
+            addClassLoadGuard { loadedClass -> handleLoadedClass(loadedClass) }
             // The plugin may have loaded before SystemUI delivered its package callback.
             runCatching { systemUiClassLoader.loadClass(CONTROL_CENTER_EDIT_BUTTON_CONTROLLER_CLASS) }
                 .getOrNull()
@@ -10865,15 +10915,14 @@ class HyperSystemUiModule : XposedModule() {
         controlCenterRadiusRuntime = ControlCenterRadiusRuntimeSettings(preferences)
         // MIUI loads its Control Center implementation through a plugin class loader.
         // Discover target classes at the point that loader resolves them.
-        hook(ClassLoader::class.java.getMethod("loadClass", String::class.java))
-            .setExceptionMode(ExceptionMode.PROTECTIVE)
-            .setId("control-center-class-discovery")
-            .intercept { chain ->
-                val loadedClass = chain.proceed() as? Class<*> ?: return@intercept null
+        addClassLoadGuard { loadedClass ->
+            // Both targets are miui.* classes. Boot-classpath loads dominate plugin
+            // startup; they must not touch the synchronized target sets below.
+            if (loadedClass.name.startsWith("miui.")) {
                 installLoadedCornerRadiusHook(loadedClass, preferences)
                 installLoadedVolumePanelHook(loadedClass, preferences)
-                loadedClass
             }
+        }
 
         if (ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) hook(View::class.java.getMethod("setBackground", Drawable::class.java))
             .setExceptionMode(ExceptionMode.PROTECTIVE)
@@ -12855,6 +12904,10 @@ class HyperSystemUiModule : XposedModule() {
         private var controlCenterHeaderLifecycleHookInstalled = false
         private var controlCenterMainPanelHookInstalled = false
         private val controlCenterClassDiscoveryInProgress = ThreadLocal.withInitial<Boolean> { false }
+        private val controlCenterLoadDiscoveryClasses = Collections.synchronizedSet(mutableSetOf<Class<*>>())
+        @Volatile private var classLoadGuards: Array<(Class<*>) -> Unit> = emptyArray()
+        private var classLoadDispatchInstalled = false
+        private val classLoadGuardLock = Any()
         private var controlCenterPreferenceListenerInstalled = false
         private var controlCenterHookRetryScheduled = false
         private val globalActionsLock = Any()
