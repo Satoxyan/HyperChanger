@@ -1990,14 +1990,20 @@ final class LyricView extends View {
             if (transition.alpha(i) <= 0.003f) continue;
             // The interlude slot above this line, if it has one: its dots move with the line, and
             // sit there dim from the start rather than leaving a hole until their turn.
-            if (!Float.isNaN(dotsTop[i]) && !(singing.count > 0 && i >= singing.first && i <= singing.last)) {
+            //
+            // Their own line singing is not a reason to take them away: the run fades them to
+            // their resting dim and they stay there, over the line they led into, until the
+            // scroll carries them off the band (user, 2026-12-12). Nor does the row fade again as
+            // it goes above the focus - the dim they faded to is the dim they keep.
+            if (!Float.isNaN(dotsTop[i])) {
                 float dy = anchor + dotsTop[i] + transition.position(i) - base[i] - scroll[i];
                 float screenDots = center + (dy - center) * groupScale;
                 float dh = DOTS_SLOT_EM * textPx;
                 float dEdge = Math.min(clamp01((screenDots - bandTop) / fade),
                         clamp01((bandBottom - (screenDots + dh * groupScale)) / fade));
-                float da = vis * dEdge * transition.alpha(i) * page;
-                if (dotsFor >= 0 ? i < dotsFor : i <= focus) da *= ABOVE_ALPHA;
+                boolean spent = dotsFor < 0 && ms >= switchAt(i);
+                float da = vis * dEdge * (spent ? 1f : transition.alpha(i)) * page;
+                if (!spent && (dotsFor >= 0 ? i < dotsFor : i <= focus)) da *= ABOVE_ALPHA;
                 if (da > 0.003f) drawDots(canvas, i, side, dy, da);
             }
             float y = anchor + transition.position(i) - scroll[i];
@@ -2098,21 +2104,13 @@ final class LyricView extends View {
     }
 
     /**
-     * The interlude slot before line d: three dots.
-     *
-     * Before their turn they sit there dim and still, like any line to come. Once the gap starts
-     * they light one after another across it (dim at 18%, each lit over about 70% of its third,
-     * sizes and spacing off Apple's frames) while the group breathes about its centre - swelling
-     * quicker than it shrinks, a whole number of breaths fitted to the gap so the last one ends
-     * at rest. Just before the stack moves on they swell a touch and shrink away to nothing.
-     * Once their interlude is over they are not drawn again.
-     */
-    /**
-     * The interlude dots: three of them, lit one after another across the gap.
+     * The interlude dots: three of them, lit one after another across the gap (dim at 18%, each
+     * lit over about 70% of its third, sizes and spacing off Apple's frames).
      *
      * They do not swell. The group used to breathe as a whole - radius and spacing together, on
      * a cosine - and read as the dots inflating and deflating rather than as a pause (user,
-     * 2026-12-12). Only the lighting moves now.
+     * 2026-12-12). Only the lighting moves now: one after another, then all three dim together
+     * and hold that dim until the scroll carries them off the band.
      */
     private void drawDots(Canvas c, int d, float x, float top, float alphaMul) {
         long gapStart = d == 0 ? 0L : lines.get(d - 1).end;
@@ -2120,15 +2118,18 @@ final class LyricView extends View {
         long appear = gapStart + Math.min(DOT_APPEAR_MS, (long) ((sw - gapStart) * 0.15f));
         long backStart = Math.max(appear, sw - DOT_EXIT_LEAD_MS - DOT_EXIT_MS);
         float u = 0f;
+        // The way out is one factor for all three, not a rewind of the way in: rewinding the same
+        // ramp dimmed them last-first, one at a time (user, 2026-12-12).
+        float exit = 1f;
         // Still, they sit at rest and unlit: the lighting is movement, and the group no longer
         // swells - only the dots light one after another (user, 2026-12-12).
         if (ms >= appear && !LockLyrics.still()) {
             long span = backStart - appear;
             long t = Math.min(ms, backStart) - appear;
             u = span <= 0 ? 3f : 3f * t / (float) span;
-            // Done, they return to their dim resting state and stay there - they are not faded
-            // out, the scroll brings the next line over them (user, 2026-12-12).
-            if (ms >= backStart) u *= 1f - clamp01((ms - backStart) / (float) DOT_EXIT_MS);
+            // Done, they return to their dim resting state together and stay there - they are not
+            // faded out, the scroll brings the next line over them (user, 2026-12-12).
+            if (ms >= backStart) exit = 1f - clamp01((ms - backStart) / (float) DOT_EXIT_MS);
         }
         float size = DOT_EM * textPx;
         float gap = DOT_GAP_EM * textPx;
@@ -2143,7 +2144,7 @@ final class LyricView extends View {
         float cy = top + DOT_CENTER_EM * textPx;
         float r = size / 2f;
         for (int k = 0; k < 3; k++) {
-            float litK = clamp01((u - k) / DOT_RAMP);
+            float litK = clamp01((u - k) / DOT_RAMP) * exit;
             float alpha = alphaMul * (DOT_DIM + (1f - DOT_DIM) * litK);
             if (alpha <= 0.003f) continue;
             dotPaint.setColor(ink(alpha, litK));
