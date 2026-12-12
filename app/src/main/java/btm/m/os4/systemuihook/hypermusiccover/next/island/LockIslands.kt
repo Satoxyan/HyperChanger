@@ -627,7 +627,12 @@ internal object LockIslands {
             Gen.removeCallbacks(coverOff)
             if (!cover) {
                 cover = true
-                if (!active) invalidate("cover up")
+                // With the row showing, it already keeps the islands out of the stack, and asking
+                // again was a whole list rebuild on the first frame of every entry (traced
+                // 2026-09-25). The ordinary rows are not the row's, though: they are the stack's
+                // by their setting, so the cover takes them out itself and the list is rebuilt
+                // for it. Nothing to rebuild without them (normalsInStack).
+                if (!active || normalsInStack) invalidate("cover up")
             }
         } else if (cover) {
             Gen.removeCallbacks(coverOff)
@@ -638,7 +643,9 @@ internal object LockIslands {
     private val coverOff = Runnable {
         if (cover) {
             cover = false
-            if (!active) invalidate("cover gone")
+            // The ordinary rows the cover held out are the stack's again, and the row showing
+            // does not bring them back by itself: the list is rebuilt for them (normalsInStack).
+            if (!active || normalsInStack) invalidate("cover gone")
         }
     }
 
@@ -810,6 +817,13 @@ internal object LockIslands {
         lockedRun = true
         val note = read(entry, redacted(filterObject, entry)) ?: return false
         if (note.focus && !focusInCapsule) return false
+        // The cover is the media card's alone (the user, 2026-12-12). An ordinary notification
+        // is the stack's by its setting, and the row is not there in the cover to take it as an
+        // island: woken with the cover up, the rows the screen-off run had let into the stack
+        // came up over the cover and pushed its card up. Held out for as long as the cover
+        // holds the lock screen, and back when it lets go (setCoverMode's invalidate). Opened
+        // as the list, they are the list's, as the focus ones are (kept below).
+        if (!note.focus && cover && !spreading) return true
         if (!note.focus && normalsInStack) return false
         if (!(if (note.focus) focusAutoCollapse else ordinaryAutoCollapse) && note.key !in manuallyCaptured) {
             pending[note.key] = note
