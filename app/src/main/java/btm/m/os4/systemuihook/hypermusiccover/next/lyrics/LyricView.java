@@ -14,7 +14,6 @@ import android.graphics.Paint;
 import android.graphics.Bitmap;
 import android.graphics.BlurMaskFilter;
 import android.graphics.Shader;
-import android.graphics.Typeface;
 import android.os.SystemClock;
 import android.text.Layout;
 import android.text.StaticLayout;
@@ -64,10 +63,10 @@ final class LyricView extends View {
     private static final float TRANS_SP = 15f;
     /** The background vocal under a line: smaller, dimmer, and lifting less than the lead. */
     private static final float BG_SP = 17f;
-    private static final int BG_WEIGHT = 500;
+    private static final int BG_WEIGHT = 700;
     private static final float BG_GAP_DP = 3f;
     private static final float BG_LIFT = 0.6f;
-    private static final int TRANS_WEIGHT = 500;
+    private static final int TRANS_WEIGHT = 700;
     /** Between one line's last row (or its translation) and the next line. */
     private static final float GAP_DP = 22f;
     private static final float TRANS_GAP_DP = 5f;
@@ -232,23 +231,10 @@ final class LyricView extends View {
     private static final float DOTS_SLOT_EM = 1.8f;
     private static final float DOT_DIM = 0.18f;
     private static final float DOT_RAMP = 0.7f;
-    /**
-     * The breath: the whole group swells and shrinks about its centre by this much either way.
-     * It was +-13.5% of each dot's radius on a 4.2s cosine - too slow and too small to read as
-     * breathing (user, 2026-09-16).
-     */
-    private static final float DOT_BREATH = 0.2f;
-    /** About this long a breath, stretched so a whole number of them fits the interlude. */
-    private static final long DOT_BREATH_MS = 2400L;
-    /** The share of a breath spent swelling; the shrink is slower, like breathing out. */
-    private static final float DOT_INHALE = 0.42f;
-    /** How long the breath takes to reach its full depth once the interlude starts. */
-    private static final long DOT_BREATH_IN_MS = 700L;
     private static final long DOT_APPEAR_MS = 1200L;
-    /** Out: a small swell, then shrinking to nothing, ending this long before the scroll. */
+    /** After their turn the dots dim back to rest over this, ending this long before the scroll. */
     private static final long DOT_EXIT_MS = 480L;
     private static final long DOT_EXIT_LEAD_MS = 120L;
-    private static final float DOT_EXIT_BACK = 1.7f;
 
     private final TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint transPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -456,12 +442,12 @@ final class LyricView extends View {
         wordPad = (int) Math.ceil(glowPx * 1.6f + liftPx + textPx * GLOW_SWELL);
         sidePx = style.sidePx(getWidth(), shortSide(), density, textPx);
         paint.setTextSize(textPx);
-        paint.setTypeface(Typeface.create(Typeface.DEFAULT, style.weight, false));
+        paint.setTypeface(LyricFont.of(style.weight));
         transPaint.setTextSize(textPx * TRANS_SP / TEXT_SP);
-        transPaint.setTypeface(Typeface.create(Typeface.DEFAULT, TRANS_WEIGHT, false));
+        transPaint.setTypeface(LyricFont.of(TRANS_WEIGHT));
         bgPaint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,
                 style.bgSizeSp, getResources().getDisplayMetrics()));
-        bgPaint.setTypeface(Typeface.create(Typeface.DEFAULT, BG_WEIGHT, false));
+        bgPaint.setTypeface(LyricFont.of(BG_WEIGHT));
     }
 
     /**
@@ -1497,7 +1483,7 @@ final class LyricView extends View {
         // layout until the replacement is ready. A rapid slider drag cannot mix both styles.
         final TextPaint p = new TextPaint(paint);
         p.setTextSize(buildTextPx);
-        p.setTypeface(Typeface.create(Typeface.DEFAULT, style.weight, false));
+        p.setTypeface(LyricFont.of(style.weight));
         final TextPaint bp = new TextPaint(bgPaint);
         bp.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,
                 style.bgSizeSp, getResources().getDisplayMetrics()));
@@ -2121,46 +2107,33 @@ final class LyricView extends View {
      * at rest. Just before the stack moves on they swell a touch and shrink away to nothing.
      * Once their interlude is over they are not drawn again.
      */
+    /**
+     * The interlude dots: three of them, lit one after another across the gap.
+     *
+     * They do not swell. The group used to breathe as a whole - radius and spacing together, on
+     * a cosine - and read as the dots inflating and deflating rather than as a pause (user,
+     * 2026-12-12). Only the lighting moves now.
+     */
     private void drawDots(Canvas c, int d, float x, float top, float alphaMul) {
         long gapStart = d == 0 ? 0L : lines.get(d - 1).end;
         long sw = switchAt(d);
         long appear = gapStart + Math.min(DOT_APPEAR_MS, (long) ((sw - gapStart) * 0.15f));
-        long exitEnd = sw - DOT_EXIT_LEAD_MS;
-        long exitStart = Math.max(appear, exitEnd - DOT_EXIT_MS);
-        if (ms >= exitEnd) return;
-
-        float group = 1f, fade = 1f, u = 0f;
-        // Still, they sit at rest and unlit: the breath and the lighting are both movement.
+        long backStart = Math.max(appear, sw - DOT_EXIT_LEAD_MS - DOT_EXIT_MS);
+        float u = 0f;
+        // Still, they sit at rest and unlit: the lighting is movement, and the group no longer
+        // swells - only the dots light one after another (user, 2026-12-12).
         if (ms >= appear && !LockLyrics.still()) {
-            long span = exitStart - appear;
-            long t = Math.min(ms, exitStart) - appear;
+            long span = backStart - appear;
+            long t = Math.min(ms, backStart) - appear;
             u = span <= 0 ? 3f : 3f * t / (float) span;
-            if (span > 0) {
-                float period = span / (float) Math.max(1, Math.round(span / (float) DOT_BREATH_MS));
-                // Started a quarter of the way into the swell, where the curve is at rest level
-                // and rising, so the first frame of the interlude matches the still dots.
-                float p = (t + period * DOT_INHALE / 2f) / period;
-                p -= (float) Math.floor(p);
-                float b = p < DOT_INHALE
-                        ? -(float) Math.cos(Math.PI * p / DOT_INHALE)
-                        : (float) Math.cos(Math.PI * (p - DOT_INHALE) / (1f - DOT_INHALE));
-                float depth = clamp01(t / (float) DOT_BREATH_IN_MS);
-                depth = 1f - (1f - depth) * (1f - depth);
-                group = 1f + DOT_BREATH * depth * b;
-            }
-            if (ms >= exitStart) {
-                float e = clamp01((ms - exitStart) / (float) (exitEnd - exitStart));
-                float back = e * e * ((DOT_EXIT_BACK + 1f) * e - DOT_EXIT_BACK);
-                group *= Math.max(0f, 1f - back);
-                fade = 1f - clamp01((e - 0.55f) / 0.45f);
-            }
+            // Done, they return to their dim resting state and stay there - they are not faded
+            // out, the scroll brings the next line over them (user, 2026-12-12).
+            if (ms >= backStart) u *= 1f - clamp01((ms - backStart) / (float) DOT_EXIT_MS);
         }
-        if (group <= 0.01f) return;
         float size = DOT_EM * textPx;
-        float gap = DOT_GAP_EM * textPx * group;
+        float gap = DOT_GAP_EM * textPx;
         // They sit in the slot of the line they lead into, so they go where it goes: the user's
-        // alignment, with a duet's second voice against the other edge (see alignFor). Laid out
-        // at their rest spacing, which is the anchor the breath moves them around.
+        // alignment, with a duet's second voice against the other edge (see alignFor).
         float groupW = size + 2f * DOT_GAP_EM * textPx;
         Layout.Alignment align = alignFor(lines.get(d).opposite, builtAlign);
         float colW = main[d].getWidth();
@@ -2168,10 +2141,10 @@ final class LyricView extends View {
                 : align == Layout.Alignment.ALIGN_OPPOSITE ? x + colW - groupW : x;
         float cx = left + size / 2f + DOT_GAP_EM * textPx;
         float cy = top + DOT_CENTER_EM * textPx;
-        float r = size / 2f * group;
+        float r = size / 2f;
         for (int k = 0; k < 3; k++) {
             float litK = clamp01((u - k) / DOT_RAMP);
-            float alpha = alphaMul * fade * (DOT_DIM + (1f - DOT_DIM) * litK);
+            float alpha = alphaMul * (DOT_DIM + (1f - DOT_DIM) * litK);
             if (alpha <= 0.003f) continue;
             dotPaint.setColor(ink(alpha, litK));
             c.drawCircle(cx + (k - 1) * gap, cy, r, dotPaint);

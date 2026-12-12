@@ -1556,6 +1556,17 @@ public final class LyricSource {
                         + (asked.length > 1 ? " or " + asked[1] : ""));
                 return;
             }
+            // A line-timed answer is the fallback now, not the verdict: the rest of the user's
+            // list is asked at once for a word-timed copy of the same song. The order alone was
+            // not enough - lrc.red's line-timed "Menit Tambahan" sat ahead of Musixmatch's
+            // richsync, and the tail was never reached because the first two had answered.
+            if (!f.words) {
+                OnlineLyrics.Found w = OnlineLyrics.words(pkg, q);
+                if (w != null) {
+                    Xp.log("[MCLyric] word timings from " + w.who() + " over " + f.who());
+                    f = w;
+                }
+            }
             take(f, r, before);
         } catch (Throwable t) {
             Xp.w("[MCLyric] the by-name lookup failed: " + t);
@@ -1563,7 +1574,7 @@ public final class LyricSource {
         }
     }
 
-    /** The rest of the order - Kuwo, KuGou, LrcLib for most players - one at a time. */
+    /** The rest of the order - Kuwo, KuGou, LrcLib for most players - all at once. */
     private static void web(String pkg, NcmLyrics.Query q, Rows r) {
         String before = r.why;
         try {
