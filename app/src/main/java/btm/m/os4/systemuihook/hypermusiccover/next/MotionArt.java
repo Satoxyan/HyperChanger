@@ -54,6 +54,15 @@ final class MotionArt {
     private static final String UA = "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 "
             + "(KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36";
     private static final String[] STOREFRONTS = {"cn", "us"};
+    /**
+     * Animated covers the store does not carry, kept by hand: one list of song, artist, album
+     * and a video. Small - a few hundred entries, 35KB - so it is held in memory, not on disk.
+     */
+    private static final String COMMUNITY =
+            "https://vivimusicanvas.mkmdevilmi.workers.dev/canvas.json";
+    private static final long COMMUNITY_TTL_MS = 6L * 3600 * 1000;
+    private static JSONArray sCommunity;
+    private static long sCommunityAt;
     /** Candidates whose album page is read, per storefront. Each one is a ~500KB page. */
     private static final int MAX_CANDIDATES = 3;
     private static volatile java.util.concurrent.ExecutorService sPool;
@@ -104,10 +113,44 @@ final class MotionArt {
     // ================================================================ matching
 
     /**
-     * The album this track is on and its motion artwork, or null when the store has the track
-     * but no motion artwork for it, or does not have the track at all.
+     * The track's motion artwork, or null when no catalogue has any for it.
+     *
+     * Apple's store is asked first: it is the source of the artwork itself, at the album's own
+     * quality. The community catalogue is asked when the store has nothing - the owner of a
+     * track can publish animated artwork without Apple's store carrying it (Tame Impala,
+     * "Dracula", 2026-12-12), and that catalogue has it.
      */
     static Found find(String title, String artist, String album, long durationMs)
+            throws Transient {
+        boolean missed = false;
+        Transient why = null;
+        try {
+            Found found = findStore(title, artist, album, durationMs);
+            if (found != null) return found;
+        } catch (Transient t) {
+            missed = true;
+            why = t;
+        }
+        try {
+            Found found = findCommunity(title, artist, album);
+            if (found != null) {
+                Xp.log("[" + TAG + "] community: \"" + found.albumTitle + "\" for "
+                        + title + " - " + artist);
+                return found;
+            }
+        } catch (Transient t) {
+            missed = true;
+            why = t;
+        }
+        if (missed) throw why;
+        return null;
+    }
+
+    /**
+     * The album this track is on and its motion artwork from Apple's store, or null when the
+     * store has the track but no motion artwork for it, or does not have the track at all.
+     */
+    private static Found findStore(String title, String artist, String album, long durationMs)
             throws Transient {
         String term = (title + " " + firstArtist(artist)).trim();
         boolean anyAnswer = false;
@@ -172,6 +215,56 @@ final class MotionArt {
         }
         if (!anyAnswer) throw new Transient("no storefront answered");
         return null;
+    }
+
+    // ================================================================ community catalogue
+
+    /**
+     * The community list's entry for this track, if it has one. Matched the way the store's
+     * search is: the song's name without a feature credit, the first artist loosely, and the
+     * album when the list names the same one - a single's clip is not another album's.
+     */
+    private static Found findCommunity(String title, String artist, String album)
+            throws Transient {
+        JSONArray items = community();
+        String want = norm(stripFeat(title));
+        String who = norm(firstArtist(artist));
+        String what = norm(album);
+        Found loose = null;
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject it = items.optJSONObject(i);
+            if (it == null || !want.equals(norm(stripFeat(it.optString("song", ""))))) continue;
+            String by = norm(firstArtist(it.optString("artist", "")));
+            if (!who.isEmpty() && !by.isEmpty() && !by.contains(who) && !who.contains(by)) {
+                continue;
+            }
+            String url = it.optString("url", "");
+            if (!url.startsWith("https://")) continue;
+            Found found = new Found("c" + i, it.optString("album", ""), url);
+            if (!what.isEmpty() && what.equals(norm(found.albumTitle))) return found;
+            if (loose == null) loose = found;
+        }
+        return loose;
+    }
+
+    /** The list, fetched at most once per {@link #COMMUNITY_TTL_MS} per process. */
+    private static synchronized JSONArray community() throws Transient {
+        JSONArray items = sCommunity;
+        if (items != null && System.currentTimeMillis() - sCommunityAt < COMMUNITY_TTL_MS) {
+            return items;
+        }
+        Http.Raw r = Http.request(COMMUNITY, TAG, null, "User-Agent", UA);
+        if (r.body == null) throw new Transient("community: HTTP " + r.code);
+        try {
+            items = new JSONObject(new String(r.body, "UTF-8")).getJSONArray("items");
+        } catch (Throwable t) {
+            Xp.log("[" + TAG + "] community list not in the shape expected: " + t);
+            throw new Transient("community: shape");
+        }
+        sCommunity = items;
+        sCommunityAt = System.currentTimeMillis();
+        Xp.log("[" + TAG + "] community catalogue: " + items.length() + " entries");
+        return items;
     }
 
     /** The search page's songs titled like this one, as {songId, albumId}, in its order. */
@@ -341,41 +434,29 @@ final class MotionArt {
     /**
      * The motion artwork into `out` as a plain MP4. False for a variant this cannot use; a
      * Transient for a network that failed on the way.
+     *
+     * Two shapes reach here: Apple's HLS master, assembled from its byte ranges, and a plain
+     * MP4 from the community list. Both land on disk as they come and go through the same
+     * re-mux, so the player loops either one from the first frame.
      */
     static boolean download(String master, File out) throws Transient {
-        String m3u = fetch(master, "master");
-        if (m3u == null) throw new Transient("master");
-        String variant = pickVariant(master, m3u);
-        if (variant == null) {
-            Xp.log("[" + TAG + "] no H.264 SDR variant at or under " + MAX_SIDE);
-            return false;
-        }
-        String media = fetch(variant, "media playlist");
-        if (media == null) throw new Transient("media playlist");
-        List<long[]> ranges = new ArrayList<>();
-        String uri = rangesOf(variant, media, ranges);
-        if (uri == null || ranges.isEmpty()) {
-            Xp.log("[" + TAG + "] media playlist not one byte-ranged file");
-            return false;
-        }
+        String bare = master;
+        int q = bare.indexOf('?');
+        if (q >= 0) bare = bare.substring(0, q);
         File raw = new File(out.getPath() + ".frag");
         File tmp = new File(out.getPath() + ".tmp");
         long t0 = SystemClock.uptimeMillis();
         try {
-            long bytes = 0;
-            try (FileOutputStream os = new FileOutputStream(raw)) {
-                // Contiguous ranges of one file are asked for as one; there is no gap to skip.
-                int i = 0;
-                while (i < ranges.size()) {
-                    long from = ranges.get(i)[0], to = from + ranges.get(i)[1];
-                    int j = i + 1;
-                    while (j < ranges.size() && ranges.get(j)[0] == to) {
-                        to += ranges.get(j)[1];
-                        j++;
-                    }
-                    bytes += get(uri, from, to, os, MAX_BYTES - bytes);
-                    i = j;
+            long bytes;
+            if (bare.endsWith(".mp4")) {
+                bytes = fetchFile(master, raw);
+                if (bytes <= 0) {
+                    Xp.log("[" + TAG + "] the plain MP4 was not downloaded");
+                    return false;
                 }
+            } else {
+                bytes = fetchHls(master, raw);
+                if (bytes <= 0) return false;
             }
             long fetched = SystemClock.uptimeMillis();
             remux(raw, tmp);
@@ -392,6 +473,80 @@ final class MotionArt {
         } finally {
             raw.delete();
             tmp.delete();
+        }
+    }
+
+    /** Apple's master, its variants and its byte ranges, into `raw`. 0 for an unusable one. */
+    private static long fetchHls(String master, File raw) throws Transient {
+        String m3u = fetch(master, "master");
+        if (m3u == null) throw new Transient("master");
+        String variant = pickVariant(master, m3u);
+        if (variant == null) {
+            Xp.log("[" + TAG + "] no H.264 SDR variant at or under " + MAX_SIDE);
+            return 0;
+        }
+        String media = fetch(variant, "media playlist");
+        if (media == null) throw new Transient("media playlist");
+        List<long[]> ranges = new ArrayList<>();
+        String uri = rangesOf(variant, media, ranges);
+        if (uri == null || ranges.isEmpty()) {
+            Xp.log("[" + TAG + "] media playlist not one byte-ranged file");
+            return 0;
+        }
+        long bytes = 0;
+        try (FileOutputStream os = new FileOutputStream(raw)) {
+            // Contiguous ranges of one file are asked for as one; there is no gap to skip.
+            int i = 0;
+            while (i < ranges.size()) {
+                long from = ranges.get(i)[0], to = from + ranges.get(i)[1];
+                int j = i + 1;
+                while (j < ranges.size() && ranges.get(j)[0] == to) {
+                    to += ranges.get(j)[1];
+                    j++;
+                }
+                bytes += get(uri, from, to, os, MAX_BYTES - bytes);
+                i = j;
+            }
+        } catch (java.io.IOException e) {
+            Xp.log("[" + TAG + "] ranges not usable: " + e.getMessage());
+            return 0;
+        }
+        return bytes;
+    }
+
+    /** One whole file to `raw`, the community list's own MP4. 0 for one too large. */
+    private static long fetchFile(String url, File raw) throws Transient {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(url).openConnection();
+            c.setConnectTimeout(6000);
+            c.setReadTimeout(10000);
+            c.setRequestProperty("User-Agent", UA);
+            int code = c.getResponseCode();
+            if (code != 200) throw new Transient("file answered " + code);
+            if (c.getContentLengthLong() > MAX_BYTES) {
+                Xp.log("[" + TAG + "] file is " + c.getContentLengthLong() + " bytes, over the cap");
+                return 0;
+            }
+            long got = 0;
+            byte[] buf = new byte[64 * 1024];
+            try (InputStream in = c.getInputStream();
+                 FileOutputStream os = new FileOutputStream(raw)) {
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    got += n;
+                    if (got > MAX_BYTES) throw new java.io.IOException("over " + MAX_BYTES + " bytes");
+                    os.write(buf, 0, n);
+                }
+            }
+            return got;
+        } catch (java.net.SocketException | java.net.SocketTimeoutException
+                 | java.net.UnknownHostException e) {
+            throw new Transient(e.toString());
+        } catch (java.io.IOException e) {
+            throw new Transient("file: " + e.getMessage());
+        } finally {
+            if (c != null) c.disconnect();
         }
     }
 

@@ -44,8 +44,13 @@ final class MotionCover {
     // 300MB held about 30 albums at 5-15MB each, and an album played that morning had been
     // pushed out by evening (2026-10-14, 1989 evicted with 34 files on disk).
     private static final long CACHE_BYTES = 1024L * 1024 * 1024;
-    /** A store that answered "no motion artwork" is asked again after this. */
+    /** A catalogue that answered "no motion artwork" is asked again after this. */
     private static final long NONE_TTL_MS = 7L * 24 * 3600 * 1000;
+    /**
+     * The index's word for "none". Changed when a new catalogue joined the lookups, so every
+     * album answered under the old ones is asked again rather than held for a week.
+     */
+    private static final String NONE = "none2";
     /** A request that did not get through is tried again after this. */
     private static final long FAIL_TTL_MS = 30L * 60 * 1000;
     /** Where the full-screen cover's video goes for the wallpaper process to read. */
@@ -284,7 +289,13 @@ final class MotionCover {
 
     // ================================================================ cache
 
-    /** By album when the player names one - the whole album shares one video - else by song. */
+    /**
+     * By album when the player names one - the whole album shares one video - else by song.
+     *
+     * ponytail: the community list is keyed per song, but today no album on it carries two
+     * different clips (2026-12-12), so one key per album is still right. Key by song if it ever
+     * does.
+     */
     private static String cacheKey(String title, String artist, String album) {
         String a = MotionArt.norm(MotionArt.firstArtist(artist));
         String al = MotionArt.norm(album);
@@ -305,7 +316,7 @@ final class MotionCover {
         return f.isFile() ? f.getPath() : null;
     }
 
-    /** {key, state, time}: state "v:<file>", "none" or "fail". */
+    /** {key, state, time}: state "v:<file>", {@link #NONE} or "fail". */
     private static synchronized String[] entry(Context ctx, String key) {
         for (String line : readIndex(ctx)) {
             String[] p = line.split("\t");
@@ -360,7 +371,7 @@ final class MotionCover {
                     sLast = "cached " + f.getName() + " for " + key;
                     return f;
                 }
-            } else if ("none".equals(e[1]) && now - at < NONE_TTL_MS) {
+            } else if (NONE.equals(e[1]) && now - at < NONE_TTL_MS) {
                 sLast = "no motion artwork (asked " + ((now - at) / 3600000) + "h ago) " + key;
                 return null;
             } else if ("fail".equals(e[1]) && now - at < FAIL_TTL_MS) {
@@ -377,7 +388,7 @@ final class MotionCover {
         try {
             MotionArt.Found found = MotionArt.find(title, artist, album, dur);
             if (found == null) {
-                put(ctx, key, "none");
+                put(ctx, key, NONE);
                 sLast = "no motion artwork for " + key + " ("
                         + (android.os.SystemClock.uptimeMillis() - t0) + "ms)";
                 Xp.log(TAG + sLast);
@@ -387,7 +398,7 @@ final class MotionCover {
             File f = new File(dir(ctx), name);
             if (!f.isFile()) {
                 if (!MotionArt.download(found.master, f)) {
-                    put(ctx, key, "none");
+                    put(ctx, key, NONE);
                     sLast = "motion artwork not usable for " + key;
                     return null;
                 }
