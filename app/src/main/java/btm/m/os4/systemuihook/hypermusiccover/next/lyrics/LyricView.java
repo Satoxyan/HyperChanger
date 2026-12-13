@@ -2056,7 +2056,9 @@ final class LyricView extends View {
         p.setAlpha(Math.round(255f * HINT_ALPHA * alpha));
         float x = rightAligned ? sidePx : getWidth() - sidePx;
         float size = HINT_SIZE_DP * density;
-        float y = Math.max(bandTop + size, bandBottom - fade - 4f * density);
+        // 7dp lower than the original 4dp inset, so the footnote sits closer to the notification
+        // instead of floating in the middle of the band's bottom fade (user, 2026-12-13).
+        float y = Math.max(bandTop + size, bandBottom - fade - 4f * density + 7f * density);
         canvas.drawText(hintText, x, y, p);
     }
 
