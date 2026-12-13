@@ -116,6 +116,13 @@ public final class WebLyrics {
     /** A miss, so the map can hold "asked, nothing there" as distinct from "never asked". */
     private static final Found NONE = new Found(null, null, false, LyricSource.SRC_NONE);
 
+    /** Forget what past songs found, so the next lookup asks both catalogues again. */
+    static void clearCache() {
+        synchronized (CACHE) {
+            CACHE.clear();
+        }
+    }
+
     /**
      * Both catalogues, better one first. Blocking: the caller is already on a worker.
      *

@@ -175,6 +175,26 @@ public final class LockLyrics {
         lookup(sKey, sController, false);
     }
 
+    /**
+     * The app's "delete cached lyrics": every source's memory, the prefetch cache and the TTML
+     * Hub's files, then the song on screen looked up again as if it were new. The local library
+     * is the user's own and stays; this is only what a catalogue handed over.
+     */
+    public static void clearCachedLyrics(android.content.Context ctx) {
+        CACHE.clear();
+        LyricSource.clearWarm();
+        QqLyrics.clearCache();
+        NcmLyrics.clearCache();
+        KuwoLyrics.clearCache();
+        WebLyrics.clearCache();
+        TtmlHub.clear(ctx);
+        Xp.log("[MCLyric] cached lyrics cleared");
+        if (!dataEnabled() || sDemo || sKey.isEmpty() || sController == null) return;
+        Main.main().removeCallbacks(SETTLED_LOOKUP);
+        unpark();
+        lookup(sKey, sController, false);
+    }
+
     public static boolean setOnline(boolean on) {
         if (on == sOnline) return false;
         sOnline = on;

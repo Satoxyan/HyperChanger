@@ -83,6 +83,22 @@ final class TtmlHub {
         }
     }
 
+    /** The downloaded index and every TTML file it brought, forgotten. */
+    static synchronized void clear(android.content.Context ctx) {
+        sIndex = null;
+        sRevision = null;
+        sCheckedAt = 0L;
+        if (ctx == null) return;
+        delete(new File(ctx.getFilesDir(), "ttmlhub"));
+    }
+
+    private static void delete(File f) {
+        File[] kids = f.listFiles();
+        if (kids != null) for (File kid : kids) delete(kid);
+        //noinspection ResultOfMethodCallIgnored
+        f.delete();
+    }
+
     private static void ensureIndex(File root) throws Exception {
         File indexFile = new File(root, "songs.json");
         File metaFile = new File(root, "meta.json");

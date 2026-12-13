@@ -22,6 +22,7 @@ import android.app.WallpaperManager
 import android.Manifest
 import android.content.Context
 import android.content.ComponentName
+import android.content.BroadcastReceiver
 import android.content.Intent
 import android.content.res.Resources
 import android.content.res.ColorStateList
@@ -17733,6 +17734,30 @@ internal fun detectAppearanceMime(context: android.content.Context, uri: Uri): S
 
 private enum class HyperMusicCoverSection { COVER, LYRICS, CAPSULE_APPEARANCE, CAPSULE_FEATURES }
 
+/**
+ * Asks SystemUI to drop every lyric it has cached and to look the current song up again. The op
+ * answers with a receipt, so a SystemUI that is not running is told apart from one that cleared.
+ */
+private fun requestLyricCacheClear(context: Context) {
+    val receipt = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            val cleared = resultCode == 1
+            Toast.makeText(
+                context,
+                if (cleared) tr("hmcLyricCacheCleared", "歌词缓存已删除")
+                else tr("hmcLyricCacheClearFailed", "系统界面未运行，暂时无法清除"),
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+    context.sendOrderedBroadcast(
+        Intent("com.os4.musiccover.PROBE").setPackage("com.android.systemui")
+            .putExtra("op", "lyricsclear")
+            .addFlags(Intent.FLAG_RECEIVER_FOREGROUND),
+        null, HmcConflictMonitor.identityOptions(), receipt, null, 0, null, null,
+    )
+}
+
 @Composable
 private fun HyperMusicCoverOptions(section: HyperMusicCoverSection, open: (PageId) -> Unit = {}) {
     val context = LocalContext.current
@@ -17779,6 +17804,11 @@ private fun HyperMusicCoverOptions(section: HyperMusicCoverSection, open: (PageI
                         onClick = { open(PageId.LOCKSCREEN_LYRIC_SOURCES) },
                     )
                 }
+                SharedViewArrowPreference(
+                    title = tr("hmcLyricClearCache", "删除已缓存歌词"),
+                    summary = tr("hmcLyricClearCacheSummary", "清除已记住和已下载的在线歌词，并重新查找当前歌曲"),
+                    onClick = { requestLyricCacheClear(context) },
+                )
                 SwitchPreference(title = tr("hmcTranslation", "显示歌词翻译"), checked = state.lyricsTranslation, onCheckedChange = { value -> update { it.copy(lyricsTranslation = value) } })
                 SwitchPreference(title = tr("hmcRomanization", "显示歌词罗马音"), checked = state.lyricsRomanization, onCheckedChange = { value -> update { it.copy(lyricsRomanization = value) } })
                 OverlayDropdownPreference(title = tr("hmcAlign", "歌词对齐"), items = listOf(tr("hmcLeft", "左对齐"), tr("hmcCenter", "居中"), tr("hmcRight", "右对齐")), selectedIndex = state.lyricsAlign, onSelectedIndexChange = { value -> update { it.copy(lyricsAlign = value) } })

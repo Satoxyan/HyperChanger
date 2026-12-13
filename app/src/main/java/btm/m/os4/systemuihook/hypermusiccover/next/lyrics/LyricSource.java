@@ -827,6 +827,13 @@ public final class LyricSource {
         }
     }
 
+    /** Forget every prefetched answer, so the next lookup asks the catalogues again. */
+    static void clearWarm() {
+        synchronized (WARM) {
+            WARM.clear();
+        }
+    }
+
     /** A prefetched answer for this directory and id, or null when there is none. */
     private static Answer warmed(String dir, String id) {
         synchronized (WARM) {

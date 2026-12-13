@@ -60,6 +60,16 @@ final class QqLyrics {
                 }
             };
 
+    /** Forget what past songs found, so the next lookup asks the catalogue again. */
+    static void clearCache() {
+        synchronized (CACHE) {
+            CACHE.clear();
+        }
+        synchronized (SEARCHES) {
+            SEARCHES.clear();
+        }
+    }
+
     /** Search, score, fetch. Blocking; null when nothing passed or nothing arrived. */
     static Found load(NcmLyrics.Query q) {
         if (q == null || q.title.isEmpty()) return null;
