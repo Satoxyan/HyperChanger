@@ -2,6 +2,7 @@
 // Copyright 2026 btm_m
 package btm.m.os4.systemuihook
 
+import android.app.Notification
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
@@ -13,6 +14,7 @@ import android.graphics.Shader
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.service.notification.StatusBarNotification
 import btm.m.os4.systemuihook.ModuleLog as Log
 import android.view.View
 import android.view.ViewGroup
@@ -50,6 +52,37 @@ internal class NotificationHooks(
             installNotificationMiniWindowBarHook(classLoader, preferences)
             notificationRestrictionHooksInstalled = true
         }
+    }
+
+    /**
+     * The notification an ExpandedNotification / NotificationEntry / StatusBarNotification
+     * carries, for the visibility questions below. Null when the object is none of them.
+     */
+    private fun notificationOf(instance: Any?): Notification? = when (instance) {
+        null -> null
+        is StatusBarNotification -> instance.notification
+        else -> runCatching {
+            instance.javaClass.getMethod("getNotification").invoke(instance) as? Notification
+        }.getOrNull()
+    }
+
+    /**
+     * Whether the media cover is the lock screen's alone: up on the cover and on its lyric and
+     * canvas pages, it lets no notification but the media card's own onto the lock screen.
+     *
+     * The row, not the notification: sound and vibration are the notification's own and are
+     * played before SystemUI is ever asked whether to show it, so nothing here silences them.
+     * Gated on the cover itself rather than on the lockscreen capsule, because the cover is
+     * the user's to use alone (2026-12-13): with the capsule off, no island machinery runs,
+     * and the rows used to come up over the cover and push its card.
+     */
+    private fun coverHolds(notification: Notification?): Boolean {
+        if (notification == null) return false
+        // The media card's own row stays: it is the cover.
+        if (notification.extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true) return false
+        if (notification.category == Notification.CATEGORY_TRANSPORT) return false
+        return btm.m.os4.systemuihook.hypermusiccover.next.Main.coverModeOn() &&
+            btm.m.os4.systemuihook.hypermusiccover.next.Main.keyguardLocked()
     }
 
     private fun installNotificationRestrictionHooks(
@@ -104,8 +137,11 @@ internal class NotificationHooks(
                         .setExceptionMode(ExceptionMode.PROTECTIVE)
                         .setId("notification-limits:keep:$index")
                         .intercept { chain ->
+                            val entry = chain.getArg(0)
+                            if (coverHolds(notificationOf(entry?.let { readInstanceField(it, "mSbn") }))) {
+                                return@intercept true
+                            }
                             if (preferences.getBoolean(KEY_KEEP_NOTIFICATIONS, false)) {
-                                val entry = chain.getArg(0)
                                 val notification = entry?.let { readInstanceField(it, "mSbn") }
                                 notification?.let { target ->
                                     findDynamicIslandField(target, "mHasShownAfterUnlock")
@@ -130,7 +166,9 @@ internal class NotificationHooks(
                         .setExceptionMode(ExceptionMode.PROTECTIVE)
                         .setId("notification-limits:lockscreen-entry:$index")
                         .intercept { chain ->
-                            if (preferences.getBoolean(KEY_ALLOW_ALL_NOTIFICATIONS_ON_LOCKSCREEN, false)) {
+                            if (coverHolds(notificationOf(chain.thisObject))) {
+                                false
+                            } else if (preferences.getBoolean(KEY_ALLOW_ALL_NOTIFICATIONS_ON_LOCKSCREEN, false)) {
                                 true
                             } else chain.proceed()
                         }
@@ -143,7 +181,9 @@ internal class NotificationHooks(
                             .setExceptionMode(ExceptionMode.PROTECTIVE)
                             .setId("notification-limits:heads-up-entry:$name:$index")
                             .intercept { chain ->
-                                if (preferences.getBoolean(KEY_FORCE_ALL_NOTIFICATIONS_HEADS_UP, false)) {
+                                if (coverHolds(notificationOf(chain.thisObject))) {
+                                    false
+                                } else if (preferences.getBoolean(KEY_FORCE_ALL_NOTIFICATIONS_HEADS_UP, false)) {
                                     true
                                 } else chain.proceed()
                             }
@@ -158,7 +198,11 @@ internal class NotificationHooks(
                         .setExceptionMode(ExceptionMode.PROTECTIVE)
                         .setId("notification-limits:lockscreen-settings:$index")
                         .intercept { chain ->
-                            if (preferences.getBoolean(KEY_ALLOW_ALL_NOTIFICATIONS_ON_LOCKSCREEN, false)) {
+                            val target = chain.getArgs().firstOrNull { it is StatusBarNotification }
+                                as? StatusBarNotification
+                            if (coverHolds(notificationOf(target))) {
+                                false
+                            } else if (preferences.getBoolean(KEY_ALLOW_ALL_NOTIFICATIONS_ON_LOCKSCREEN, false)) {
                                 true
                             } else chain.proceed()
                         }
@@ -170,7 +214,11 @@ internal class NotificationHooks(
                         .setExceptionMode(ExceptionMode.PROTECTIVE)
                         .setId("notification-limits:heads-up-settings:$index")
                         .intercept { chain ->
-                            if (preferences.getBoolean(KEY_FORCE_ALL_NOTIFICATIONS_HEADS_UP, false)) {
+                            val target = chain.getArgs().firstOrNull { it is StatusBarNotification }
+                                as? StatusBarNotification
+                            if (coverHolds(notificationOf(target))) {
+                                false
+                            } else if (preferences.getBoolean(KEY_FORCE_ALL_NOTIFICATIONS_HEADS_UP, false)) {
                                 true
                             } else chain.proceed()
                         }
