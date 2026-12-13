@@ -17765,6 +17765,11 @@ private fun HyperMusicCoverOptions(section: HyperMusicCoverSection, open: (PageI
     val store = remember(context) { HyperMusicCoverSettingsStore(context) }
     var state by remember { mutableStateOf(store.settings) }
     LaunchedEffect(service) { service?.let { store.syncRemote(it); state = store.settings } }
+    val sourceOffsetStore = remember(context) { LyricSourceOffsetSettingsStore(context) }
+    var sourceOffset by remember { mutableStateOf(sourceOffsetStore.offsetDp) }
+    LaunchedEffect(service) {
+        service?.let { sourceOffsetStore.syncRemote(it); sourceOffset = sourceOffsetStore.offsetDp }
+    }
     fun update(transform: (HyperMusicCoverSettings) -> HyperMusicCoverSettings) {
         store.update(service, transform); state = store.settings
     }
@@ -17814,6 +17819,9 @@ private fun HyperMusicCoverOptions(section: HyperMusicCoverSection, open: (PageI
                 OverlayDropdownPreference(title = tr("hmcAlign", "歌词对齐"), items = listOf(tr("hmcLeft", "左对齐"), tr("hmcCenter", "居中"), tr("hmcRight", "右对齐")), selectedIndex = state.lyricsAlign, onSelectedIndexChange = { value -> update { it.copy(lyricsAlign = value) } })
                 FloatSlide(tr("hmcLyricSize", "主歌词字号 (sp)"), state.lyricsSize, 18f..36f, 25f) { value -> update { it.copy(lyricsSize = value) } }
                 FloatSlide(tr("hmcBackgroundSize", "背景歌词字号 (sp)"), state.lyricsBackgroundSize, 10f..30f, 17f) { value -> update { it.copy(lyricsBackgroundSize = value) } }
+                FloatSlide(tr("hmcLyricSourceOffset", "歌词来源位置"), sourceOffset, -160f..160f, 7f) { value ->
+                    sourceOffsetStore.update(service, value); sourceOffset = sourceOffsetStore.offsetDp
+                }
                 val appearance = JSONObject(state.lyricAppearance)
                 fun updateAppearance(key: String, value: Any) { update { it.copy(lyricAppearance = JSONObject(it.lyricAppearance).put(key, value).toString()) } }
                 OverlayDropdownPreference(title = tr("hmcMainColorMode", "主歌词颜色模式"), items = listOf(tr("hmcOfficial", "默认颜色"), tr("hmcFromCover", "跟随封面"), tr("hmcCustom", "自定义颜色")), selectedIndex = appearance.optInt("mainMode", 0), onSelectedIndexChange = { updateAppearance("mainMode", it) })

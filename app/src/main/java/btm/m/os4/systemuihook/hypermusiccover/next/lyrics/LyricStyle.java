@@ -21,9 +21,10 @@ public final class LyricStyle {
      * saved and read back; the other four have no row and loadState does not read them. They
      * are the values this shipped with. The weight is 800 now, the ExtraBold step BitChord sets
      * its own lyrics in (see LyricFont). The backing vocal's 17sp is the size it always had
-     * beside the 25sp lead. `op lyricstyle` still moves all six for the session.
+     * beside the 25sp lead. `op lyricstyle` still moves all six for the session. The provider
+     * footnote's offset is a slider again too (`hint`, the 歌词来源位置 row, 2026-12-13).
      */
-    static final LyricStyle DEFAULT = new LyricStyle(1f, 0.5f, 30f, 25f, 17f, 800);
+    static final LyricStyle DEFAULT = new LyricStyle(1f, 0.5f, 30f, 25f, 17f, 800, 7f);
 
     /** The band's height as a share of the room, MIN_FILL..1; never under MIN_ROWS rows. */
     public final float fill;
@@ -34,37 +35,44 @@ public final class LyricStyle {
     /** Independent backing-vocal size, matching the official 17 sp default. */
     public final float bgSizeSp;
     public final int weight;
+    /** The provider footnote's own offset from the band's bottom fade, dp, down positive. */
+    public final float hintDp;
 
     /** Rows of the main size the band may not shrink under. LyricView holds the same number. */
     private static final float MIN_ROWS = 2.4f;
 
-    private LyricStyle(float fill, float pos, float sideDp, float sizeSp, float bgSizeSp, int weight) {
+    private LyricStyle(float fill, float pos, float sideDp, float sizeSp, float bgSizeSp, int weight,
+                       float hintDp) {
         this.fill = fill;
         this.pos = pos;
         this.sideDp = sideDp;
         this.sizeSp = sizeSp;
         this.bgSizeSp = bgSizeSp;
         this.weight = weight;
+        this.hintDp = hintDp;
     }
 
     /** Non-finite input changes nothing; finite input is kept inside the UI's supported range. */
     LyricStyle with(String key, float value) {
         if (!Float.isFinite(value)) return this;
         float f = fill, p = pos, side = sideDp, size = sizeSp, bgSize = bgSizeSp;
+        float hint = hintDp;
         int fontWeight = weight;
         if ("fill".equals(key)) f = clamp(value, MIN_FILL, 1f);
         else if ("pos".equals(key)) p = clamp(value, 0f, 1f);
         else if ("side".equals(key)) side = clamp(value, 0f, 64f);
         else if ("size".equals(key)) size = clamp(value, 18f, 36f);
         else if ("bgsize".equals(key)) bgSize = clamp(value, 10f, 30f);
+        else if ("hint".equals(key)) hint = clamp(value, -160f, 160f);
         else if ("weight".equals(key)) {
             // The bundled cuts run 400..800, the steps BitChord's own family has; the
             // system face, the fallback, ends at 700 and is synthesised past it.
             fontWeight = Math.max(300, Math.min(900, Math.round(value / 100f) * 100));
         } else return this;
         if (f == fill && p == pos && side == sideDp
-                && size == sizeSp && bgSize == bgSizeSp && fontWeight == weight) return this;
-        return new LyricStyle(f, p, side, size, bgSize, fontWeight);
+                && size == sizeSp && bgSize == bgSizeSp && fontWeight == weight
+                && hint == hintDp) return this;
+        return new LyricStyle(f, p, side, size, bgSize, fontWeight, hint);
     }
 
     boolean sameLayout(LyricStyle other) {

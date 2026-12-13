@@ -2363,6 +2363,7 @@
     "hmcRight": "右揃え",
     "hmcLyricSize": "主歌詞の文字サイズ (sp)",
     "hmcBackgroundSize": "背景歌詞の文字サイズ (sp)",
+    "hmcLyricSourceOffset": "歌詞ソースの位置",
     "hmcMainColorMode": "主歌詞の色モード",
     "hmcBgColorMode": "背景歌詞の色モード",
     "hmcOfficial": "既定の色",

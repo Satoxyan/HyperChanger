@@ -2056,9 +2056,10 @@ final class LyricView extends View {
         p.setAlpha(Math.round(255f * HINT_ALPHA * alpha));
         float x = rightAligned ? sidePx : getWidth() - sidePx;
         float size = HINT_SIZE_DP * density;
-        // 7dp lower than the original 4dp inset, so the footnote sits closer to the notification
-        // instead of floating in the middle of the band's bottom fade (user, 2026-12-13).
-        float y = Math.max(bandTop + size, bandBottom - fade - 4f * density + 7f * density);
+        // Where the user's slider puts it (歌词来源位置): dp from the band's bottom fade, down
+        // positive. 7 is where it sat before it was adjustable, the 2026-12-13 nudge.
+        float y = Math.max(bandTop + size,
+                bandBottom - fade - 4f * density + LockLyrics.sStyle.hintDp * density);
         canvas.drawText(hintText, x, y, p);
     }
 

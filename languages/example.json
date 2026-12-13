@@ -2305,6 +2305,7 @@
     "hmcRight": "Right",
     "hmcLyricSize": "Main lyric size (sp)",
     "hmcBackgroundSize": "Background lyric size (sp)",
+    "hmcLyricSourceOffset": "Lyric source label position",
     "hmcMainColorMode": "Main lyric color mode",
     "hmcBgColorMode": "Background lyric color mode",
     "hmcOfficial": "Default colors",
