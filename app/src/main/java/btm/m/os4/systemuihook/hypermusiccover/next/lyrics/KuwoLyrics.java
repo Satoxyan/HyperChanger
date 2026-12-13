@@ -63,6 +63,13 @@ final class KuwoLyrics {
                 }
             };
 
+    /** Forget what past songs found, so the next lookup asks the catalogue again. */
+    static void clearCache() {
+        synchronized (CACHE) {
+            CACHE.clear();
+        }
+    }
+
     static Found load(NcmLyrics.Query q) {
         if (q == null || q.title.isEmpty()) return null;
         String key = q.key();

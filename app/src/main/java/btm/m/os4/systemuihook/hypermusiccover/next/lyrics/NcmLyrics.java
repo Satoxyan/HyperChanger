@@ -254,6 +254,16 @@ public final class NcmLyrics {
     /** A miss, so the map can hold "asked, nothing there" as distinct from "never asked". */
     private static final Found NONE = new Found(null, null, null, false);
 
+    /** Forget what past songs found - and the searches behind them - so the next asks again. */
+    static void clearCache() {
+        synchronized (CACHE) {
+            CACHE.clear();
+        }
+        synchronized (SEARCHES) {
+            SEARCHES.clear();
+        }
+    }
+
     /**
      * Search, match, fetch. Blocking: callers are already on a worker.
      *

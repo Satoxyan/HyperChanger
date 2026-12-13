@@ -44,8 +44,8 @@ final class ProbeReceiver extends ProbeGuard.Receiver {
         String op = i.getStringExtra("op");
         if (op == null) op = "info";
         // Standalone settings/debug operations must not change host-owned features.
-        if (!java.util.Arrays.asList("query", "info", "tail", "lyricstate", "mini",
-                "immersive", "navmap", "wphello", "needart", "wpart", "blurshown",
+        if (!java.util.Arrays.asList("query", "info", "tail", "lyricstate", "lyricsclear",
+                "mini", "immersive", "navmap", "wphello", "needart", "wpart", "blurshown",
                 "videoreloading", "videoreload").contains(op)) return;
         Xp.d(Main.TAG + "recv op=" + op + " extras=" + i.getExtras());
         // An op answering later, through goAsync: the receipt is its to send.
@@ -104,7 +104,11 @@ final class ProbeReceiver extends ProbeGuard.Receiver {
      * is not one of these.
      */
     boolean appSetting(Context c, Intent i, String op) throws Exception {
-        if ("pushart".equals(op)) {
+        if ("lyricsclear".equals(op)) {
+            // The app's "delete cached lyrics": memory, TTML Hub files, then a fresh lookup of
+            // the song on screen.
+            LockLyrics.clearCachedLyrics(c);
+        } else if ("pushart".equals(op)) {
             boolean on = i.getBooleanExtra("on", true);
             if (i.hasExtra("bias")) Main.sBias = Main.clamp01(i.getFloatExtra("bias", Main.sBias));
             MediaController mc = on ? MediaCard.controllerFromCard(c) : null;
