@@ -21,8 +21,8 @@ final class LyricWordRenderer {
     static final int LIFT_MIN_MS = 320, GLOW_MIN_MS = 1000, GLOW_TAIL_MS = 380;
     static final float FEATHER_EM = .45f, GLOW_ALPHA = .55f, GLOW_SWELL = .045f;
     private final Matrix gradMatrix = new Matrix();
-    private final LinearGradient[] grads = new LinearGradient[3];
-    private final long[] gradHi = {-1L, -1L, -1L}, gradLo = {-1L, -1L, -1L};
+    private final LinearGradient[] grads = new LinearGradient[4];
+    private final long[] gradHi = {-1L, -1L, -1L, -1L}, gradLo = {-1L, -1L, -1L, -1L};
     private float rowAt = Float.NaN, rowFeather, rowSungA, rowUnsungA;
     private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
 
@@ -56,6 +56,43 @@ final class LyricWordRenderer {
             drawSyllables(c, l, lay, p, xs, e, r, liftScale, glowOn, ms, masks, colors);
             p.setShader(null);
             p.setColor(0xFFFFFFFF);
+        }
+    }
+
+    /**
+     * A layout drawn whole but filled like the words: the rows sung so far in the sung colour,
+     * the row being sung through a gradient, the ones not reached in the unsung one.
+     *
+     * No syllable lift and no glow: what is filled here is the line's romanisation, which has
+     * no timing of its own - the sung fraction is the line's own, carried across (see
+     * LyricView.drawRoma). Each row is clipped and the layout drawn under the paint set for it,
+     * because a layout draws all its rows in one call and a wipe belongs to one row.
+     */
+    void fill(Canvas c, StaticLayout lay, TextPaint p, float[] xs, float sung,
+              float sungA, float unsungA, float e, Colors colors, int gradSlot) {
+        float feather = FEATHER_EM * p.getTextSize();
+        int rows = lay.getLineCount();
+        for (int r = 0; r < rows; r++) {
+            int rs = lay.getLineStart(r), re = lay.getLineEnd(r);
+            int save = c.save();
+            c.clipRect(0f, lay.getLineTop(r), lay.getWidth(), lay.getLineBottom(r));
+            if (sung >= re) {
+                p.setColor(colors.ink(sungA, e));
+            } else if (sung <= rs) {
+                p.setColor(colors.ink(unsungA, 0f));
+            } else {
+                int ch = Math.max(rs, Math.min((int) sung, re - 1));
+                float f = clamp01(sung - ch);
+                float xa = xs[ch];
+                float xb = ch + 1 < re ? xs[ch + 1] : lay.getLineRight(r);
+                p.setColor(0xFFFFFFFF);
+                p.setShader(gradient(colors.ink(sungA, e), colors.ink(unsungA, 0f),
+                        xa + (xb - xa) * f, feather, gradSlot));
+            }
+            lay.draw(c);
+            p.setShader(null);
+            p.setColor(0xFFFFFFFF);
+            c.restoreToCount(save);
         }
     }
 
