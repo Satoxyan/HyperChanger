@@ -1000,9 +1000,10 @@ public final class LyricSource {
      * songs (#62); a file saved without one has none, nor does KuGou for many Japanese songs,
      * and a romanisation is missing more often than not (#64). A translation is asked for when
      * its switch is on, no line has one and the words are not Chinese; a romanisation when its
-     * switch is on, no line has one and the words are not in Latin letters - Chinese included,
-     * for a Cantonese song's jyutping. Never from the source that answered: it has just said it
-     * has none. Nothing is sent when nothing is found, and a newer lookup ends it like any other.
+     * switch is on and a line has none - counted line by line, so the holes a partial copy
+     * leaves are still filled - and the words are not in Latin letters, Chinese included, for a
+     * Cantonese song's jyutping. Never from the source that answered: it has just said it has
+     * none. Nothing is sent when nothing is found, and a newer lookup ends it like any other.
      */
     private static void borrow(int gen, String pkg, android.content.Context ctx, String id,
                                String dir, NcmLyrics.Query q, Rows r, Callback cb) {
@@ -1021,16 +1022,14 @@ public final class LyricSource {
                                        String dir, NcmLyrics.Query q, Rows r,
                                        boolean wantTrans, boolean wantRoma) {
         if (r.lines.isEmpty() || (id == null && q == null) || superseded(gen)) return null;
-        boolean hasTrans = false;
-        boolean hasRoma = false;
-        for (LyricLine l : r.lines) {
-            hasTrans |= l.translation != null;
-            hasRoma |= l.roma != null;
-        }
-        boolean[] want = {
-                wantTrans && !hasTrans && LyricParse.foreign(r.lines),
-                wantRoma && !hasRoma && LyricParse.romanisable(r.lines),
-        };
+        // Counted per line, not all-or-nothing: a lyric whose verses are romanised and whose
+        // chorus is not still has holes another copy can fill, and asking only when every line
+        // is bare left them empty (dots' reading gaps, 2026-12-14).
+        int transGaps = wantTrans && LyricParse.foreign(r.lines)
+                ? LyricParse.translationGaps(r.lines) : 0;
+        int romaGaps = wantRoma ? LyricParse.romaGaps(r.lines) : 0;
+        // A translation is still asked for as a whole: one line lent is what the switch is for.
+        boolean[] want = {transGaps > 0, romaGaps > 0};
         if (!want[0] && !want[1]) return null;
         final int own = r.source;
         // The lenders in the order their copies are preferred: the database and the hub (by id,
@@ -1053,16 +1052,20 @@ public final class LyricSource {
                 first.add(Lender.catalogue(rest.remove(0), q));
             }
         }
-        Borrowed b = new Borrowed(r.lines);
+        Borrowed b = new Borrowed(r.lines, romaGaps);
         lendAll(gen, first, b, want);
-        // The rest only for a song none of those placed. One that placed it and had nothing to
-        // lend is a song with none to be had: the catalogues after it are no likelier to.
-        if ((want[0] || want[1]) && !b.placed) {
+        // The rest only for a song none of those placed, or one of them placed without the
+        // romanisation still wanted: the copy that placed it said it has none, and the next
+        // catalogue is exactly where one comes from (Kuwo and QQ romanise what the others do
+        // not). A placed song with nothing asked for any more stops here.
+        boolean byLine = false;
+        if ((want[0] || want[1]) && (!b.placed || want[1])) {
             // By name the song was not there, or not this song: Apple renames Japanese songs
             // into romaji and Chinese for its storefront here. Its own words are in hand, so they
             // are asked instead (NcmLyrics.byLyric) - the line of ours most worth searching for.
             String line = own == SRC_NETEASE ? null : searchLine(r.lines);
-            if (line != null && !superseded(gen)) {
+            if (!b.placed && line != null && !superseded(gen)) {
+                byLine = true;
                 NcmLyrics.Found f = NcmLyrics.byLyric(line, q == null ? 0L : q.durationMs);
                 if (f != null) {
                     b.lend(LyricParse.parse(f.body, f.translation, f.roma),
@@ -1070,11 +1073,30 @@ public final class LyricSource {
                 }
             }
         }
-        for (int i = 0; i < rest.size() && (want[0] || want[1]) && !b.placed
+        for (int i = 0; i < rest.size() && (want[0] || want[1])
                 && !superseded(gen); i++) {
-            Lender l = Lender.catalogue(rest.get(i), q);
+            OnlineLyrics.Src src = rest.get(i);
+            // With the translations in hand this pass is only for romanisations, and there are
+            // three catalogues that ship them; the others would be asked for nothing.
+            if ((!want[0] || b.placed) && !carriesRoma(src)) continue;
+            Lender l = Lender.catalogue(src, q);
             l.run();
             b.lend(l.lines, l.why, want);
+        }
+        // A romanisation still missing after every name, from a song some copy had already
+        // placed: it is the name that fails, not the song. A session publishing "FightSong" for
+        // ファイトソング matched nothing by name - NetEase's own copy of it scored 40 against the
+        // 85 a name has to pass - while its words find it at once (measured 2026-12-14). Asked
+        // last, so a catalogue with the romanisation is still taken by name when one has it.
+        if (want[1] && !byLine && !superseded(gen)) {
+            String line = own == SRC_NETEASE ? null : searchLine(r.lines);
+            if (line != null) {
+                NcmLyrics.Found f = NcmLyrics.byLyric(line, q == null ? 0L : q.durationMs);
+                if (f != null) {
+                    b.lend(LyricParse.parse(f.body, f.translation, f.roma),
+                            "NetEase " + f.id + " found by the line \"" + line + "\"", want);
+                }
+            }
         }
         return b;
     }
@@ -1085,15 +1107,34 @@ public final class LyricSource {
         String why = null;
         /** Some lender had this song, whether or not it had what was wanted. */
         boolean placed;
+        /** Holes at the first ask: the roma borrow stops once a quarter of them is left. */
+        final int romaAtStart;
 
-        Borrowed(List<LyricLine> lines) {
+        Borrowed(List<LyricLine> lines, int romaGaps) {
             this.lines = lines;
+            this.romaAtStart = romaGaps;
         }
 
-        /** What `other` has of what is still wanted, taken; want is crossed off as it is. */
+        /**
+         * What `other` has of what is still wanted, taken; want is crossed off as it is.
+         *
+         * A romanisation is the exception to crossing it off whole: the holes left are counted
+         * again after every lender, and the asking goes on while they are more than a quarter of
+         * the ones there were - the last line or two is one this copy does not have either
+         * (dots' reading gaps, 2026-12-14).
+         */
         void lend(List<LyricLine> other, String from, boolean[] want) {
             if (other == null || other.isEmpty() || !(want[0] || want[1])) return;
             LyricParse.Lent l = LyricParse.borrow(lines, other, want[0], want[1]);
+            if (l.romas == 0 && want[1]) {
+                // The time found nothing: the same words may still be timed elsewhere in this
+                // copy, which is what the text is for (LyricParse.borrowByText).
+                LyricParse.Lent byText = LyricParse.borrowByText(l.lines, other);
+                if (byText.romas > 0) {
+                    l = new LyricParse.Lent(byText.lines, 0, byText.romas,
+                            l.why + "; " + byText.why, l.matched);
+                }
+            }
             placed |= l.matched;
             String got = l.translations > 0 && l.romas > 0 ? "translation and romanisation"
                     : l.translations > 0 ? "translation" : l.romas > 0 ? "romanisation" : null;
@@ -1102,7 +1143,8 @@ public final class LyricSource {
             if (got == null) return;
             lines = l.lines;
             if (l.translations > 0) want[0] = false;
-            if (l.romas > 0) want[1] = false;
+            int left = LyricParse.romaGaps(lines);
+            want[1] = romaAtStart > 0 && left > 0 && left * 4 > romaAtStart;
         }
     }
 
@@ -1229,6 +1271,16 @@ public final class LyricSource {
             }
         }
         return best;
+    }
+
+    /**
+     * Whether a catalogue ships a romanisation at all. QQ Music, NetEase and Kuwo do - as a
+     * third timed text beside the words and the translation - and none of the others has one,
+     * so a pass that is only for romanisations asks those three and stops.
+     */
+    private static boolean carriesRoma(OnlineLyrics.Src src) {
+        return src == OnlineLyrics.Src.QQ || src == OnlineLyrics.Src.NETEASE
+                || src == OnlineLyrics.Src.KUWO;
     }
 
     /** Lines and the one-line account of where they came from, filled in by one source. */

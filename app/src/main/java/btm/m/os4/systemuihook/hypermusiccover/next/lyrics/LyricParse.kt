@@ -186,6 +186,12 @@ object LyricParse {
         val ro = if (!romas) null
             else assign(own, other.mapNotNull { o -> o.roma?.let { (o.start - shift) to it } },
                 ::romanisableLine)
+        // The other copy may split a line of ours in two - its roma for the first half, then
+        // the rest - and the time gives a line one entry only, so the second half was dropped
+        // and the reading on screen ended mid-sentence (Yararara, 2026-12-14). The words say
+        // which entries are one line's, split or whole, so they are asked first; the time stays
+        // the answer for a copy whose words differ by a kanji or a kana.
+        val read = if (romas) readings(other) else emptyList()
         var nt = 0
         var nr = 0
         val out = own.mapIndexed { i, line ->
@@ -195,7 +201,8 @@ object LyricParse {
                 l = withTranslation(l, t)
                 nt++
             }
-            val r = romaOf(ro?.get(i), l.text)
+            val r = romaOf(joinedReading(normKey(l.text), read), l.text)
+                ?: romaOf(ro?.get(i), l.text)
             if (r != null && l.roma == null) {
                 l = withRoma(l, r)
                 nr++
@@ -206,6 +213,104 @@ object LyricParse {
             "$nt translations, $nr romanisations into ${own.size} lines, the other copy ${shift}ms off",
             true)
     }
+
+    /**
+     * The lines a translation is still wanted for, and the ones a romanisation is, counted one
+     * by one instead of the all-or-nothing a lyric either has or has not.
+     *
+     * A catalogue that romanises the verses of a song and leaves its English chorus alone is
+     * not a lyric without a romanisation: the holes are what another copy can still fill, and
+     * asking only when every line is bare left those holes empty (dots' reading gaps,
+     * 2026-12-14).
+     */
+    @JvmStatic
+    fun translationGaps(lines: List<LyricLine>): Int =
+        lines.count { it.translation == null && translatable(it) }
+
+    @JvmStatic
+    fun romaGaps(lines: List<LyricLine>): Int =
+        lines.count { it.roma == null && romanisableLine(it) }
+
+    /**
+     * Another copy's romanisations, hung on our lines by their text rather than by their time.
+     *
+     * The time is the first choice and stays so (borrow), because it also says how far the other
+     * copy is shifted. This is the second: a copy whose entries all fell outside the window -
+     * because it times a line's romaji by the word before it, or splits the line somewhere else -
+     * still says exactly the same words, and one of our lines may even be a run of up to four of
+     * its own (dots' _merge_readings_by_text and _joined_reading, 2026-12-14). Full- and
+     * half-width fold together, the bracketed credits and echo marks one copy carries and the
+     * other drops go, and only letters and digits are compared.
+     */
+    @JvmStatic
+    fun borrowByText(own: List<LyricLine>, other: List<LyricLine>): Lent {
+        val pairs = readings(other)
+        if (pairs.isEmpty()) return Lent(own, 0, 0, "no romanisations to read by text")
+        // Only from a copy of the same song: the same two lines in five have to be found by
+        // their text before any of it is taken, as the time is asked to prove in borrow.
+        val hits = ArrayList<Pair<Int, String>>()
+        for ((i, line) in own.withIndex()) {
+            if (line.roma != null || !romanisableLine(line)) continue
+            val key = normKey(line.text)
+            if (key.isEmpty()) continue
+            val hit = pairs.firstOrNull { it.first == key }?.second ?: joinedReading(key, pairs)
+            val r = romaOf(hit, line.text) ?: continue
+            hits.add(Pair(i, r))
+        }
+        if (hits.size * 5 < own.size * 2) {
+            return Lent(own, 0, 0, "only ${hits.size} of ${own.size} lines matched by text")
+        }
+        val byIndex = HashMap<Int, String>(hits.size * 2)
+        for (hit in hits) byIndex[hit.first] = hit.second
+        val out = own.mapIndexed { i, line ->
+            val r = byIndex[i]
+            if (r == null) line else withRoma(line, r)
+        }
+        return Lent(out, 0, hits.size,
+            "${hits.size} romanisations matched by text into ${own.size} lines", true)
+    }
+
+    /** How many of the other copy's lines one of ours may be the run of. */
+    private const val MAX_JOIN = 4
+
+    /** The readings another copy carries, in its own order, keyed by the words they spell. */
+    private fun readings(other: List<LyricLine>): List<Pair<String, String>> {
+        val pairs = ArrayList<Pair<String, String>>(other.size)
+        for (o in other) {
+            val r = romaOf(o.roma, o.text) ?: continue
+            val key = normKey(o.text)
+            if (key.isNotEmpty()) pairs.add(Pair(key, r))
+        }
+        return pairs
+    }
+
+    /**
+     * The readings of the consecutive source lines that spell `key`, run together, or null.
+     * A chorus repeats a line and its reading with it, so the first run wins (dots).
+     */
+    private fun joinedReading(key: String, pairs: List<Pair<String, String>>): String? {
+        for (start in pairs.indices) {
+            if (!key.startsWith(pairs[start].first)) continue
+            val parts = ArrayList<String>()
+            var acc = ""
+            for (k in start until minOf(start + MAX_JOIN, pairs.size)) {
+                acc += pairs[k].first
+                parts.add(pairs[k].second)
+                if (acc == key) return parts.joinToString(" ")
+                if (!key.startsWith(acc)) break
+            }
+        }
+        return null
+    }
+
+    private val BRACKETED = Regex("[（(\\[][^）)\\]]*[）)\\]]")
+
+    /** The shape two sources agree on when they hold the same lyric: see borrowByText. */
+    private fun normKey(s: String): String =
+        java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFKC)
+            .replace(BRACKETED, "")
+            .lowercase()
+            .filter { it.isLetterOrDigit() }
 
     /** How far apart the two copies may be for a line to count towards their offset. */
     private const val OFFSET_SEARCH_MS = 5000
