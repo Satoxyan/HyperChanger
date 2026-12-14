@@ -1013,9 +1013,12 @@ public final class LyricSource {
         int transGaps = LockLyrics.sTrans && LyricParse.foreign(r.lines)
                 ? LyricParse.translationGaps(r.lines) : 0;
         int romaGaps = LockLyrics.sRoma ? LyricParse.romaGaps(r.lines) : 0;
+        // A backing vocal's reading is part of the file, not a row a catalogue publishes, so
+        // this only says whether the local dictionary still has something to read.
+        int bgRomaGaps = LockLyrics.sRoma ? LyricParse.bgRomaGaps(r.lines) : 0;
         // A translation is still asked for as a whole: one line lent is what the switch is for.
         boolean[] want = {transGaps > 0, romaGaps > 0};
-        if (!want[0] && !want[1]) return;
+        if (!want[0] && !want[1] && bgRomaGaps == 0) return;
         // A session carrying neither an id nor a query is a song no catalogue can be asked for
         // by name. The local dictionary can still read it, below, but nothing is sent.
         final boolean askable = id != null || q != null;
@@ -1089,7 +1092,7 @@ public final class LyricSource {
         // Every copy of the song has had its say and a line or two is still bare: the local
         // dictionary reads them itself. Last of all, so a catalogue's reading - made by someone
         // who knew the song - always wins over one assembled from IPADIC.
-        if (want[1] && !superseded(gen)) {
+        if ((want[1] || bgRomaGaps > 0) && !superseded(gen)) {
             List<LyricLine> read = LocalRomaji.fill(ctx, b.lines);
             if (read != b.lines) {
                 b.lines = read;
