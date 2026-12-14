@@ -122,3 +122,17 @@ Adapted on 2026-11-17 for HyperChanger: Assistant local-provider catalogue mergi
 native schema ABI verification and provider capability lifetime tracking. Host package
 dispatch, independent preferences, native configuration transport and Dart patch ownership
 remain HyperChanger-owned. No upstream reference APKs or system ELF files are included.
+
+Kuromoji 0.9.0 (https://github.com/atilika/kuromoji)
+Copyright 2010-2018 Atilika Inc. and contributors.
+Licensed under the Apache License, Version 2.0
+(app/src/main/assets/licenses/Apache-2.0.txt). The runtime sources are vendored
+unmodified under app/src/main/java/com/atilika/kuromoji, except for one read
+loop in io/ByteBufferIO.java because the dictionary is read from assets, and
+ipadic/compile/DictionaryEntry.java, which is the constants-only remainder of
+the compile-side class. HyperChanger ships the compiled IPADIC 2.7.0-20070801
+dictionary the release jar carries (8 files, 32MB, app/src/main/assets/kuromoji)
+and never compiles a dictionary; it is read only by the offline romanisation
+fallback for Japanese lyrics. The dictionary notice, including the NAIST and
+ICOT Free Software terms, is reproduced in
+app/src/main/assets/licenses/kuromoji-NOTICE.txt.

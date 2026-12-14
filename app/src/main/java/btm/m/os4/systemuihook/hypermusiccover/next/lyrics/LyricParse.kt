@@ -374,7 +374,8 @@ object LyricParse {
      * A romanisation fit to put under its line, or null - left out when it only repeats the
      * line, as a catalogue "romanises" an English song into itself.
      */
-    internal fun romaOf(roma: String?, text: String): String? {
+    @JvmStatic
+    fun romaOf(roma: String?, text: String): String? {
         val r = roma?.trim()?.replace(Regex("\\s+"), " ")
         if (r.isNullOrEmpty() || letters(r) == letters(text)) return null
         return r
@@ -434,7 +435,8 @@ object LyricParse {
     }
 
     /** The same line carrying a romanisation it did not come with. */
-    private fun withRoma(line: LyricLine, roma: String): LyricLine {
+    @JvmStatic
+    fun withRoma(line: LyricLine, roma: String): LyricLine {
         val copy = LyricLine(line.text, line.translation, roma, line.start, line.end,
             line.opposite, line.sylStart, line.sylEnd, line.charEnd)
         copy.bg = line.bg

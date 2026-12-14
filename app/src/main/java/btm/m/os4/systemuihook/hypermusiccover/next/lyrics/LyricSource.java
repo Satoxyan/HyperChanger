@@ -1006,7 +1006,7 @@ public final class LyricSource {
      */
     private static void borrow(int gen, String pkg, android.content.Context ctx, String id,
                                String dir, NcmLyrics.Query q, Rows r, Callback cb) {
-        if (r.lines.isEmpty() || (id == null && q == null) || superseded(gen)) return;
+        if (r.lines.isEmpty() || superseded(gen)) return;
         // Counted per line, not all-or-nothing: a lyric whose verses are romanised and whose
         // chorus is not still has holes another copy can fill, and asking only when every line
         // is bare left them empty (dots' reading gaps, 2026-12-14).
@@ -1016,6 +1016,9 @@ public final class LyricSource {
         // A translation is still asked for as a whole: one line lent is what the switch is for.
         boolean[] want = {transGaps > 0, romaGaps > 0};
         if (!want[0] && !want[1]) return;
+        // A session carrying neither an id nor a query is a song no catalogue can be asked for
+        // by name. The local dictionary can still read it, below, but nothing is sent.
+        final boolean askable = id != null || q != null;
         final int own = r.source;
         // The lenders in the order their copies are preferred: the database and the hub (by id,
         // hand-checked), the first two catalogues - all at once - then one search by a sung line,
@@ -1044,7 +1047,7 @@ public final class LyricSource {
         // catalogue is exactly where one comes from (Kuwo and QQ romanise what the others do
         // not). A placed song with nothing asked for any more stops here.
         boolean byLine = false;
-        if ((want[0] || want[1]) && (!b.placed || want[1])) {
+        if (askable && (want[0] || want[1]) && (!b.placed || want[1])) {
             // By name the song was not there, or not this song: Apple renames Japanese songs
             // into romaji and Chinese for its storefront here. Its own words are in hand, so they
             // are asked instead (NcmLyrics.byLyric) - the line of ours most worth searching for.
@@ -1073,7 +1076,7 @@ public final class LyricSource {
         // ファイトソング matched nothing by name - NetEase's own copy of it scored 40 against the
         // 85 a name has to pass - while its words find it at once (measured 2026-12-14). Asked
         // last, so a catalogue with the romanisation is still taken by name when one has it.
-        if (want[1] && !byLine && !superseded(gen)) {
+        if (askable && want[1] && !byLine && !superseded(gen)) {
             String line = own == SRC_NETEASE ? null : searchLine(r.lines);
             if (line != null) {
                 NcmLyrics.Found f = NcmLyrics.byLyric(line, q == null ? 0L : q.durationMs);
@@ -1081,6 +1084,17 @@ public final class LyricSource {
                     b.lend(LyricParse.parse(f.body, f.translation, f.roma),
                             "NetEase " + f.id + " found by the line \"" + line + "\"", want);
                 }
+            }
+        }
+        // Every copy of the song has had its say and a line or two is still bare: the local
+        // dictionary reads them itself. Last of all, so a catalogue's reading - made by someone
+        // who knew the song - always wins over one assembled from IPADIC.
+        if (want[1] && !superseded(gen)) {
+            List<LyricLine> read = LocalRomaji.fill(ctx, b.lines);
+            if (read != b.lines) {
+                b.lines = read;
+                b.why = join(b.why, "romanisation from the local dictionary");
+                want[1] = false;
             }
         }
         if (superseded(gen)) return;
