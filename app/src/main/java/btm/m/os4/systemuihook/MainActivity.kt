@@ -17751,7 +17751,11 @@ private fun requestLyricCacheClear(context: Context) {
         }
     }
     context.sendOrderedBroadcast(
-        Intent("com.os4.musiccover.PROBE").setPackage("com.android.systemui")
+        // The module's own probe action: `com.os4.musiccover.PROBE` is the original
+        // HyperMusicCover app's, and no receiver here answers it - the receipt came back
+        // unanswered and the toast blamed a SystemUI that was running the whole time.
+        Intent(btm.m.os4.systemuihook.hypermusiccover.next.Main.ACTION)
+            .setPackage("com.android.systemui")
             .putExtra("op", "lyricsclear")
             .addFlags(Intent.FLAG_RECEIVER_FOREGROUND),
         null, HmcConflictMonitor.identityOptions(), receipt, null, 0, null, null,
