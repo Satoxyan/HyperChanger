@@ -96,7 +96,8 @@ public final class Main {
     }
 
     static final String TAG = "[MCProbe] ";
-    private static final String ACTION = "btm.m.os4.systemuihook.hypermusiccover.next.PROBE";
+    /** The probe receiver's action, for everything outside this class that sends to it. */
+    public static final String ACTION = "btm.m.os4.systemuihook.hypermusiccover.next.PROBE";
 
     private static final String CLS_CONTAINER =
             "com.android.keyguard.clock.KeyguardClockContainer";
