@@ -232,6 +232,15 @@ object LyricParse {
         lines.count { it.roma == null && romanisableLine(it) }
 
     /**
+     * The background vocals still without one. Not a hole a catalogue can fill - an accompaniment
+     * is a property of the file, not a row of its own - so it is only ever counted to know whether
+     * there is anything left for the local dictionary to read.
+     */
+    @JvmStatic
+    fun bgRomaGaps(lines: List<LyricLine>): Int =
+        lines.count { it.bg != null && it.bg.roma == null && romanisableLine(it.bg) }
+
+    /**
      * Another copy's romanisations, hung on our lines by their text rather than by their time.
      *
      * The time is the first choice and stays so (borrow), because it also says how far the other
@@ -440,6 +449,15 @@ object LyricParse {
         val copy = LyricLine(line.text, line.translation, roma, line.start, line.end,
             line.opposite, line.sylStart, line.sylEnd, line.charEnd)
         copy.bg = line.bg
+        return copy
+    }
+
+    /** The same line with a background vocal it did not come with, or a new one for the old. */
+    @JvmStatic
+    fun withBg(line: LyricLine, bg: LyricLine): LyricLine {
+        val copy = LyricLine(line.text, line.translation, line.roma, line.start, line.end,
+            line.opposite, line.sylStart, line.sylEnd, line.charEnd)
+        copy.bg = bg
         return copy
     }
 

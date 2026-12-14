@@ -65,7 +65,8 @@ public final class LocalRomaji {
     public static List<LyricLine> fill(Context ctx, List<LyricLine> lines) {
         if (lines.isEmpty()) return lines;
         int gaps = LyricParse.romaGaps(lines);
-        if (gaps == 0) return lines;
+        int bgGaps = LyricParse.bgRomaGaps(lines);
+        if (gaps == 0 && bgGaps == 0) return lines;
         Tokenizer t = tokenizer(ctx);
         if (t == null) return lines;
         List<LyricLine> out = new ArrayList<>(lines.size());
@@ -79,10 +80,21 @@ public final class LocalRomaji {
                     filled++;
                 }
             }
+            // The backing vocal gets its own, under the line's reading and smaller: the voice
+            // sings in kana too, and a catalogue never carries one - it is part of this file.
+            LyricLine bg = copy.bg;
+            if (bg != null && bg.roma == null && kana(bg)) {
+                String roma = LyricParse.romaOf(reading(t, bg.text), bg.text);
+                if (roma != null) {
+                    copy = LyricParse.withBg(copy, LyricParse.withRoma(bg, roma));
+                    filled++;
+                }
+            }
             out.add(copy);
         }
         if (filled == 0) return lines;
-        Xp.log(TAG + " romanised " + filled + " of " + gaps + " lines locally");
+        Xp.log(TAG + " romanised " + filled + " lines locally ("
+                + gaps + " lead, " + bgGaps + " backing)");
         return out;
     }
 
