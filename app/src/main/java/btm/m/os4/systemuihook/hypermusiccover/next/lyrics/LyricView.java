@@ -249,6 +249,18 @@ final class LyricView extends View {
     private int mainDim = -1, mainLit = -1, bgDim = -1, bgLit = -1;
     private volatile int blurGeneration;
     private final LyricWordRenderer wordRenderer = new LyricWordRenderer();
+    /**
+     * The romanisation's ink, already the translation's dimmer one: drawRoma hands it the line's
+     * alpha with TRANS_ALPHA and the reveal on it, so nothing is applied twice here.
+     */
+    private final LyricWordRenderer.Colors romaColors = new LyricWordRenderer.Colors() {
+        @Override public long ink(float alpha, float emphasis, boolean backing) {
+            return translationInk(alpha, emphasis);
+        }
+        @Override public long white(float alpha, float gain) { return translationInk(alpha, 0f); }
+        @Override public float glowGain(float glow) { return 1f; }
+    };
+
     private final LyricWordRenderer.Colors wordColors = new LyricWordRenderer.Colors() {
         @Override public long ink(float alpha, float emphasis, boolean backing) {
             return LyricView.this.ink(alpha, emphasis, backing);
@@ -273,12 +285,15 @@ final class LyricView extends View {
     private int layoutWidth = -1;
     private StaticLayout[] main = new StaticLayout[0];
     private StaticLayout[] trans = new StaticLayout[0];
+    /** The provider's romanisation, drawn above the translation and animated like a lyric. */
+    private StaticLayout[] roma = new StaticLayout[0];
     private StaticLayout[] bgLay = new StaticLayout[0];
     private float[][] charXBg = new float[0][];
     /** Top of each line in content coordinates, and its full height with translation. */
     private float[] base = new float[0];
     private float[] height = new float[0];
     private float[][] charX = new float[0][];
+    private float[][] charXRoma = new float[0][];
     /**
      * Each line's blurred picture, at the radius its distance asks for. A bitmap, not a
      * RenderNode with a blur effect: that was the first version, and on this phone the node
@@ -1545,9 +1560,9 @@ final class LyricView extends View {
         /** The alignment pref this layout was made under; see LockLyrics.sAlign. */
         int align;
         List<LyricLine> lines;
-        StaticLayout[] main, trans, bgLay;
+        StaticLayout[] main, trans, roma, bgLay;
         float[] base, height, dotsTop;
-        float[][] charX, charXBg;
+        float[][] charX, charXBg, charXRoma;
         long tookMs;
     }
 
@@ -1581,12 +1596,14 @@ final class LyricView extends View {
         b.w = w;
         b.main = new StaticLayout[n];
         b.trans = new StaticLayout[n];
+        b.roma = new StaticLayout[n];
         b.bgLay = new StaticLayout[n];
         b.base = new float[n];
         b.height = new float[n];
         b.dotsTop = new float[n];
         b.charX = new float[n][];
         b.charXBg = new float[n][];
+        b.charXRoma = new float[n][];
         float y = 0f;
         float gap = GAP_DP * buildTextPx / TEXT_SP;
         for (int i = 0; i < n; i++) {
@@ -1620,10 +1637,21 @@ final class LyricView extends View {
             }
             // Left out of the layout entirely when the switch is off, rather than laid out and
             // skipped in the draw: the rows it would have taken are most of a line's height, and
-            // a gap there would leave every line floating with a hole under it.
-            String under = l.under(transOn);
-            if (under != null) {
-                b.trans[i] = StaticLayout.Builder.obtain(under, 0, under.length(), tp, w)
+            // a gap there would leave every line floating with a hole under it. The romanisation
+            // and the translation are two layouts, not one, because only the romanisation is
+            // filled with the singing (see drawRoma); they sit where under() would have put
+            // them, romanisation first.
+            int below = transOn;
+            if ((below & LockLyrics.BELOW_ROMA) != 0 && l.roma != null) {
+                b.roma[i] = StaticLayout.Builder.obtain(l.roma, 0, l.roma.length(), tp, w)
+                        .setAlignment(align)
+                        .setIncludePad(false)
+                        .build();
+                h += TRANS_GAP_DP * buildTextPx / TEXT_SP + b.roma[i].getHeight();
+            }
+            if ((below & LockLyrics.BELOW_TRANS) != 0 && l.translation != null) {
+                b.trans[i] = StaticLayout.Builder.obtain(l.translation, 0,
+                                l.translation.length(), tp, w)
                         .setAlignment(align)
                         .setIncludePad(false)
                         .build();
@@ -1662,8 +1690,10 @@ final class LyricView extends View {
         glowMasks = new LyricGlowMask[n];
         main = b.main;
         trans = b.trans;
+        roma = b.roma;
         bgLay = b.bgLay;
         charXBg = b.charXBg;
+        charXRoma = b.charXRoma;
         base = b.base;
         height = b.height;
         charX = b.charX;
@@ -2571,14 +2601,22 @@ final class LyricView extends View {
             b.getPaint().setColor(0xFFFFFFFF);
             c.restoreToCount(save);
         }
+        drawRoma(c, i, a, whiteness);
         drawTranslation(c, i, a);
     }
 
-    /** How far down the translation starts: under the line and its background vocal. */
-    private float transTop(int i) {
+    /** How far down the romanisation starts: under the line and its background vocal. */
+    private float romaTop(int i) {
         float y = main[i].getHeight();
         if (bgLay[i] != null) y += lyricGap(BG_GAP_DP) + bgLay[i].getHeight();
         return y + lyricGap(TRANS_GAP_DP);
+    }
+
+    /** How far down the translation starts: under the romanisation, or where that would be. */
+    private float transTop(int i) {
+        float y = romaTop(i);
+        if (roma[i] != null) y += roma[i].getHeight() + lyricGap(TRANS_GAP_DP);
+        return y;
     }
 
     /** The lead's selected color, retaining its opacity even in the HDR halo. */
@@ -2604,6 +2642,43 @@ final class LyricView extends View {
         t.draw(c);
         t.getPaint().setColor(0xFFFFFFFF);
         c.restoreToCount(save);
+    }
+
+    /**
+     * The provider's romanisation, filled with the singing the way the line above it is: a
+     * word-timed song wipes across it, a line-timed one lights it whole as its line begins.
+     *
+     * It is the line's reading, not a caption, so it gets the line's fill - the user, 2026-12-14:
+     * "perlakukan seperti lirik walau kecil seperti backstage" - and only its own smaller,
+     * dimmer paint. Its characters are not the line's, so the sung fraction is carried across
+     * proportionally: the wipe lands where the line's does, not on the same character count.
+     */
+    private void drawRoma(Canvas c, int i, float a, float e) {
+        if (a <= 0.003f) return;
+        StaticLayout ro = roma[i];
+        if (ro != null) {
+            LyricLine l = lines.get(i);
+            float alpha = a * TRANS_ALPHA * transReveal();
+            int save = c.save();
+            c.translate(0f, romaTop(i));
+            int len = ro.getText().length();
+            if (l.hasWords() && !LockLyrics.still() && l.text.length() > 0) {
+                // The words' own pairing: the sung part at the line's level, the rest a step down
+                // at the unsung level (UNSUNG is 0, so that is the inactive one - present, not
+                // gone).
+                float level = INACTIVE + (1f - INACTIVE) * e;
+                float sung = l.sungChars(ms) * len / l.text.length();
+                wordRenderer.fill(c, ro, ro.getPaint(), charXFor(i, ro, len, charXRoma), sung,
+                        alpha * level, alpha * INACTIVE, e, romaColors, 3);
+            } else {
+                // Line-timed, or the AOD's still frame: the whole reading lit with the line's own
+                // lamp, rather than wiped across a line that was never timed word by word.
+                ro.getPaint().setColor(android.graphics.Color.toArgb(translationInk(alpha, e)));
+                ro.draw(c);
+                ro.getPaint().setColor(0xFFFFFFFF);
+            }
+            c.restoreToCount(save);
+        }
     }
 
     /**
@@ -2650,6 +2725,7 @@ final class LyricView extends View {
             }
             c.restoreToCount(save);
         }
+        drawRoma(c, i, a, e);
         drawTranslation(c, i, a * level);
     }
 
@@ -2671,15 +2747,22 @@ final class LyricView extends View {
 
     /** Each character's x, measured once per line the first time its words are drawn. */
     private float[] charXFor(int i, StaticLayout lay, LyricLine l, float[][] cache) {
+        return charXFor(i, lay, l.text.length(), cache);
+    }
+
+    private float[] charXFor(int i, StaticLayout lay, int len, float[][] cache) {
         float[] xs = cache[i];
         if (xs != null) return xs;
-        xs = charXOf(lay, l);
+        xs = charXOf(lay, len);
         cache[i] = xs;
         return xs;
     }
 
     private static float[] charXOf(StaticLayout lay, LyricLine l) {
-        int len = l.text.length();
+        return charXOf(lay, l.text.length());
+    }
+
+    private static float[] charXOf(StaticLayout lay, int len) {
         float[] xs = new float[len + 1];
         for (int k = 0; k < len; k++) xs[k] = lay.getPrimaryHorizontal(k);
         xs[len] = lay.getLineRight(lay.getLineCount() - 1);
