@@ -63,15 +63,28 @@ final class LyricWordRenderer {
      * A layout drawn whole but filled like the words: the rows sung so far in the sung colour,
      * the row being sung through a gradient, the ones not reached in the unsung one.
      *
-     * No syllable lift and no glow: what is filled here is the line's romanisation, which has
-     * no timing of its own - the sung fraction is the line's own, carried across (see
-     * LyricView.drawRoma). Each row is clipped and the layout drawn under the paint set for it,
-     * because a layout draws all its rows in one call and a wipe belongs to one row.
+     * No syllable lift: what is filled here is the line's romanisation, which has no timing of
+     * its own - the sung fraction is the line's own, carried across (see LyricView.drawRoma).
+     * A held note still glows, on the characters the line's syllable has reached, so the reading
+     * lights up with the line it belongs to. Each row is clipped and the layout drawn under the
+     * paint set for it, because a layout draws all its rows in one call and a wipe belongs to one
+     * row.
      */
     void fill(Canvas c, StaticLayout lay, TextPaint p, float[] xs, float sung,
-              float sungA, float unsungA, float e, Colors colors, int gradSlot) {
+              float sungA, float unsungA, float e, Colors colors, int gradSlot,
+              LyricLine line, int ms, LyricGlowMask masks) {
         float feather = FEATHER_EM * p.getTextSize();
         int rows = lay.getLineCount();
+        CharSequence text = lay.getText();
+        // The halos go under the reading, not over it: drawn last they washed the wipe out, and
+        // the reading stopped showing where the voice is (user, 2026-12-15). Under it, the text
+        // is drawn exactly as it was - the same gradient across the same character - and only
+        // the light around it is new.
+        if (masks != null && line.hasWords()) {
+            for (int r = 0; r < rows; r++) {
+                glowRow(c, text, line, lay, r, e, ms, masks, colors);
+            }
+        }
         for (int r = 0; r < rows; r++) {
             int rs = lay.getLineStart(r), re = lay.getLineEnd(r);
             int save = c.save();
@@ -93,6 +106,43 @@ final class LyricWordRenderer {
             p.setShader(null);
             p.setColor(0xFFFFFFFF);
             c.restoreToCount(save);
+        }
+    }
+
+    /**
+     * The held notes' glow for a reading under the line: the line's own halo, drawn on the
+     * characters that syllable reaches in the reading. No swell and no lift - the reading stays
+     * where it is, sized as it is (user, 2026-12-15: "glow saja, tidak perlu ikut naik").
+     */
+    private void glowRow(Canvas c, CharSequence text, LyricLine line, StaticLayout lay, int r,
+                         float e, int ms, LyricGlowMask masks, Colors colors) {
+        int len = text.length();
+        if (len == 0) return;
+        int rs = lay.getLineStart(r), re = lay.getLineEnd(r);
+        float baseline = lay.getLineBaseline(r);
+        int textLen = Math.max(1, line.text.length());
+        int count = Math.min(line.sylStart.length, line.charEnd.length);
+        for (int k = 0; k < count; k++) {
+            int s = line.sylStart[k], end = line.sylEnd[k], dur = end - s;
+            if (dur < GLOW_MIN_MS || ms <= s) continue;
+            float glow = ms < end ? clamp01((ms - s) / (dur * 0.3f))
+                    : 1f - clamp01((ms - end) / (float) GLOW_TAIL_MS);
+            glow *= e;
+            if (glow <= 0.01f) continue;
+            int from = Math.min(len - 1,
+                    LyricView.readingIndex(k == 0 ? 0 : line.charEnd[k - 1], textLen, len));
+            int to = Math.max(from + 1,
+                    Math.min(len, LyricView.readingIndex(line.charEnd[k], textLen, len)));
+            if (from < rs || to > re) continue;
+            float g = colors.glowGain(glow);
+            LyricGlowMask.Run halo = masks.find(from, to);
+            if (halo == null) continue;
+            for (int layer = 0; layer < LyricGlow.LAYERS; layer++) {
+                float weight = LyricGlow.weight(glow, layer);
+                if (weight <= 0f) continue;
+                glowPaint.setColor(colors.white(GLOW_ALPHA * glow * weight, g));
+                c.drawBitmap(halo.layers[layer], halo.left, baseline + halo.top, glowPaint);
+            }
         }
     }
 
