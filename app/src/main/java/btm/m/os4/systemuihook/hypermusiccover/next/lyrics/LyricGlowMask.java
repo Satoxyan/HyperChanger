@@ -32,8 +32,14 @@ final class LyricGlowMask {
 
     static LyricGlowMask build(LyricLine line, StaticLayout layout, float[] xs,
                                TextPaint paint, float radius, int minDuration) {
+        return build(line.text, layout, xs, LyricView.heldSpans(line, minDuration), paint, radius);
+    }
+
+    /** Ranges given as {@code from, to} pairs in the layout's own text. */
+    static LyricGlowMask build(CharSequence text, StaticLayout layout, float[] xs, int[] spans,
+                               TextPaint paint, float radius) {
         LyricGlowMask result = new LyricGlowMask();
-        if (!line.hasWords()) return result;
+        if (spans.length == 0) return result;
         paint.setColor(0xffffffff);
         paint.setShader(null);
         paint.clearShadowLayer();
@@ -44,10 +50,9 @@ final class LyricGlowMask {
         try {
             for (int r = 0; r < layout.getLineCount(); r++) {
                 int rs = layout.getLineStart(r), re = layout.getLineEnd(r);
-                for (int k = 0; k < line.sylStart.length; k++) {
-                    if (line.sylEnd[k] - line.sylStart[k] < minDuration) continue;
-                    int cs = Math.max(k == 0 ? 0 : line.charEnd[k - 1], rs);
-                    int ce = Math.min(line.charEnd[k], re);
+                for (int k = 0; k < spans.length; k += 2) {
+                    int cs = Math.max(spans[k], rs);
+                    int ce = Math.min(spans[k + 1], re);
                     if (ce <= cs) continue;
                     float x0 = xs[cs], x1 = ce < re ? xs[ce] : layout.getLineRight(r);
                     int w = Math.max(1, (int) Math.ceil(Math.abs(x1 - x0)) + pad * 2);
@@ -63,7 +68,7 @@ final class LyricGlowMask {
                         paint.setMaskFilter(new BlurMaskFilter(
                                 radius * (layer + 1) / LyricGlow.LAYERS, BlurMaskFilter.Blur.NORMAL));
                         // Preserve the original row's shaping context, including joined scripts.
-                        new Canvas(mask).drawTextRun(line.text, cs, ce, rs, re,
+                        new Canvas(mask).drawTextRun(text, cs, ce, rs, re,
                                 pad, pad - fm.ascent, false, paint);
                         mask.prepareToDraw();
                     }

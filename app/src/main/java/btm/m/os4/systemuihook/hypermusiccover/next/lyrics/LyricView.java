@@ -257,8 +257,10 @@ final class LyricView extends View {
         @Override public long ink(float alpha, float emphasis, boolean backing) {
             return translationInk(alpha, emphasis);
         }
-        @Override public long white(float alpha, float gain) { return translationInk(alpha, 0f); }
-        @Override public float glowGain(float glow) { return 1f; }
+        @Override public long white(float alpha, float gain) {
+            return translationInk(alpha, 0f, gain);
+        }
+        @Override public float glowGain(float glow) { return LyricView.glowGain(glow); }
     };
 
     private final LyricWordRenderer.Colors wordColors = new LyricWordRenderer.Colors() {
@@ -314,6 +316,9 @@ final class LyricView extends View {
     /** Bumped by every rebuild, so a picture made for the previous layout is thrown away. */
     private volatile int buildGen;
     private LyricGlowMask[] glowMasks = new LyricGlowMask[0];
+    /** The held notes' halos as drawn in the readings under the line, at the reading's own size. */
+    private LyricGlowMask[] romaGlowMasks = new LyricGlowMask[0];
+    private LyricGlowMask[] bgRomaGlowMasks = new LyricGlowMask[0];
     private final java.util.HashSet<Integer> glowPending = new java.util.HashSet<>();
     private volatile int glowGeneration;
     private int glowWarmFocus = Integer.MIN_VALUE, glowWarmFirst = Integer.MIN_VALUE;
@@ -542,6 +547,8 @@ final class LyricView extends View {
         glowWarmFocus = Integer.MIN_VALUE;
         glowPending.clear();
         java.util.Arrays.fill(glowMasks, null);
+        java.util.Arrays.fill(romaGlowMasks, null);
+        java.util.Arrays.fill(bgRomaGlowMasks, null);
         paletteRequest++;
         if (paletteWork != null) blurHandler().removeCallbacks(paletteWork);
         paletteWork = null;
@@ -1704,6 +1711,8 @@ final class LyricView extends View {
         blurPending.clear();
         int n = lines.size();
         glowMasks = new LyricGlowMask[n];
+        romaGlowMasks = new LyricGlowMask[n];
+        bgRomaGlowMasks = new LyricGlowMask[n];
         main = b.main;
         trans = b.trans;
         roma = b.roma;
@@ -2380,9 +2389,13 @@ final class LyricView extends View {
     }
 
     private long translationInk(float alpha, float whiteness) {
+        return translationInk(alpha, whiteness, 1f);
+    }
+
+    private long translationInk(float alpha, float whiteness, float gain) {
         float w = clamp01(whiteness);
         float r = tintR + (1f - tintR) * w, g = tintG + (1f - tintG) * w, b = tintB + (1f - tintB) * w;
-        return android.graphics.Color.pack(r, g, b, clamp01(alpha), EXTENDED);
+        return android.graphics.Color.pack(r * gain, g * gain, b * gain, clamp01(alpha), EXTENDED);
     }
 
     /** The distance a blur radius belongs to. */
@@ -2584,7 +2597,7 @@ final class LyricView extends View {
         glowFirst = first;
         glowLast = last;
         for (int i = 0; i < glowMasks.length; i++) {
-            if (i < first || i > last) glowMasks[i] = null;
+            if (i < first || i > last) dropGlow(i);
         }
         for (int i = Math.max(first, focus); i <= last; i++) requestGlow(i);
         for (int i = first; i < focus; i++) requestGlow(i);
@@ -2593,30 +2606,99 @@ final class LyricView extends View {
     private void requestGlow(final int i) {
         if (glowMasks[i] != null || glowPending.contains(i) || !lines.get(i).hasWords()) return;
         final LyricLine line = lines.get(i);
-        boolean held = false;
-        for (int k = 0; k < line.sylStart.length; k++) {
-            if (line.sylEnd[k] - line.sylStart[k] >= GLOW_MIN_MS) { held = true; break; }
-        }
-        if (!held) return;
+        if (heldSpans(line, GLOW_MIN_MS).length == 0) return;
         glowPending.add(i);
         final int gen = glowGeneration;
         final StaticLayout layout = main[i];
         final float[] xs = charXFor(i, layout, line, charX);
         final TextPaint copy = new TextPaint(paint);
+        // The readings under the line get their own halos: a mask is a rendering of one string at
+        // one size, and the reading is neither the line's text nor its paint.
+        final StaticLayout ro = roma[i];
+        final int[] roSpans = ro == null ? null : readingSpans(line, ro.getText().length());
+        final float[] roXs = ro == null ? null
+                : charXFor(i, ro, ro.getText().length(), charXRoma);
+        final TextPaint roPaint = ro == null ? null : new TextPaint(transPaint);
+        final StaticLayout br = bgRoma[i];
+        final int[] brSpans = br == null || line.bg == null ? null
+                : readingSpans(line.bg, br.getText().length());
+        final float[] brXs = br == null ? null
+                : charXFor(i, br, br.getText().length(), charXRomaBg);
+        final TextPaint brPaint;
+        if (br != null) {
+            brPaint = new TextPaint(bgPaint);
+            brPaint.setTextSize(bgPaint.getTextSize() * TRANS_SP / TEXT_SP);
+        } else {
+            brPaint = null;
+        }
         blurHandler().post(() -> {
             if (gen != glowGeneration) return;
-            LyricGlowMask mask = i < glowFirst || i > glowLast ? null :
-                    LyricGlowMask.build(line, layout, xs, copy, glowPx, GLOW_MIN_MS);
+            boolean live = i >= glowFirst && i <= glowLast;
+            LyricGlowMask mask = live ? LyricGlowMask.build(line, layout, xs, copy, glowPx,
+                    GLOW_MIN_MS) : null;
+            LyricGlowMask roMask = live && roSpans != null && roSpans.length > 0
+                    ? LyricGlowMask.build(ro.getText(), ro, roXs, roSpans, roPaint, glowPx) : null;
+            LyricGlowMask brMask = live && brSpans != null && brSpans.length > 0
+                    ? LyricGlowMask.build(br.getText(), br, brXs, brSpans, brPaint, glowPx) : null;
             post(() -> {
-                if (gen != glowGeneration) { if (mask != null) mask.recycle(); return; }
+                if (gen != glowGeneration) {
+                    recycle(mask, roMask, brMask);
+                    return;
+                }
                 glowPending.remove(i);
-                if (mask == null) return;
-                if (i < glowFirst || i > glowLast) { mask.recycle(); return; }
+                if (mask == null || i < glowFirst || i > glowLast) {
+                    recycle(mask, roMask, brMask);
+                    return;
+                }
                 glowMasks[i] = mask;
+                romaGlowMasks[i] = roMask;
+                bgRomaGlowMasks[i] = brMask;
                 invalidate();
                 kick();
             });
         });
+    }
+
+    private static void recycle(LyricGlowMask... masks) {
+        for (LyricGlowMask m : masks) if (m != null) m.recycle();
+    }
+
+    private void dropGlow(int i) {
+        recycle(glowMasks[i], romaGlowMasks[i], bgRomaGlowMasks[i]);
+        glowMasks[i] = null;
+        romaGlowMasks[i] = null;
+        bgRomaGlowMasks[i] = null;
+    }
+
+    /** The character ranges of a line's held syllables, as {@code from, to} pairs. */
+    static int[] heldSpans(LyricLine line, int minDuration) {
+        if (!line.hasWords()) return new int[0];
+        int[] spans = new int[line.sylStart.length * 2];
+        int n = 0;
+        for (int k = 0; k < line.sylStart.length; k++) {
+            if (line.sylEnd[k] - line.sylStart[k] < minDuration) continue;
+            spans[n++] = k == 0 ? 0 : line.charEnd[k - 1];
+            spans[n++] = line.charEnd[k];
+        }
+        return n == spans.length ? spans : java.util.Arrays.copyOf(spans, n);
+    }
+
+    /** The same ranges carried across a reading under the line, proportionally like the wipe. */
+    static int[] readingSpans(LyricLine line, int len) {
+        int[] held = heldSpans(line, GLOW_MIN_MS);
+        int textLen = line.text.length();
+        if (textLen == 0 || len == 0) return new int[0];
+        for (int k = 0; k < held.length; k += 2) {
+            int from = Math.min(len - 1, readingIndex(held[k], textLen, len));
+            held[k] = from;
+            held[k + 1] = Math.max(from + 1, Math.min(len, readingIndex(held[k + 1], textLen, len)));
+        }
+        return held;
+    }
+
+    /** Where a character of the line lands in a reading of {@code len} characters. */
+    static int readingIndex(int at, int textLen, int len) {
+        return Math.max(0, Math.min(len, Math.round(at * (float) len / textLen)));
     }
 
     /** Both lyric treatments use the existing background palette worker. */
@@ -2730,7 +2812,8 @@ final class LyricView extends View {
                 float level = INACTIVE + (1f - INACTIVE) * e;
                 float sung = l.sungChars(ms) * len / l.text.length();
                 wordRenderer.fill(c, ro, ro.getPaint(), charXFor(i, ro, len, charXRoma), sung,
-                        alpha * level, alpha * INACTIVE, e, romaColors, 3);
+                        alpha * level, alpha * INACTIVE, e, romaColors, 3, l, ms,
+                        romaGlowMasks[i]);
             } else {
                 // Line-timed, or the AOD's still frame: the whole reading lit with the line's own
                 // lamp, rather than wiped across a line that was never timed word by word.
@@ -2764,7 +2847,8 @@ final class LyricView extends View {
             float level = INACTIVE + (1f - INACTIVE) * e;
             float sung = bg.sungChars(ms) * len / bg.text.length();
             wordRenderer.fill(c, r, r.getPaint(), charXFor(i, r, len, charXRomaBg), sung,
-                    alpha * level, alpha * INACTIVE, e, romaColors, 2);
+                    alpha * level, alpha * INACTIVE, e, romaColors, 2, bg, ms,
+                    bgRomaGlowMasks[i]);
         } else {
             r.getPaint().setColor(android.graphics.Color.toArgb(translationInk(alpha, e)));
             r.draw(c);
