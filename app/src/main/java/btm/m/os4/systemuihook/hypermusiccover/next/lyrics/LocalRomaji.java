@@ -131,7 +131,15 @@ public final class LocalRomaji {
 
     /** One line's reading, by the script it is written in; null when nothing here can read it. */
     private static String romanise(String text, boolean japanese, Tokenizer t) {
-        if (kana(text)) return t == null ? null : reading(t, text);
+        if (kana(text)) {
+            // The kana and the kanji beside them are one Japanese word: the dictionary reads the
+            // whole line. A line can also mix scripts - hiragana and hangul on one row (PPPP by
+            // TAK, 00:23, 2026-12-15) - and the Japanese reader passes what it cannot read through
+            // untouched, so the hangul it left behind is finished here. HangulRomaji touches
+            // nothing else.
+            String out = t == null ? null : reading(t, text);
+            return out == null ? null : HangulRomaji.romanize(out);
+        }
         if (HangulRomaji.hangul(text)) return HangulRomaji.romanize(text);
         if (han(text)) return japanese ? (t == null ? null : reading(t, text)) : pinyin(text);
         return null;
