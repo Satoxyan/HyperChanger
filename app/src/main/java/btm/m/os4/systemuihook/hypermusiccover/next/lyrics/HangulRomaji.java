@@ -57,7 +57,7 @@ public final class HangulRomaji {
         return false;
     }
 
-    private static boolean isSyllable(char c) {
+    static boolean isSyllable(char c) {
         return c >= 0xAC00 && c <= 0xD7A3;
     }
 

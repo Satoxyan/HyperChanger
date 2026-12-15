@@ -140,9 +140,50 @@ public final class LocalRomaji {
             String out = t == null ? null : reading(t, text);
             return out == null ? null : HangulRomaji.romanize(out);
         }
-        if (HangulRomaji.hangul(text)) return HangulRomaji.romanize(text);
+        if (HangulRomaji.hangul(text)) {
+            // Hangul and hanzi on one row: each run goes to its own reader.
+            return han(text) ? mixed(text, japanese, t) : HangulRomaji.romanize(text);
+        }
         if (han(text)) return japanese ? (t == null ? null : reading(t, text)) : pinyin(text);
         return null;
+    }
+
+    /**
+     * A line of hangul and hanzi: the hangul runs are Revised Romanization, the hanzi runs are
+     * pinyin - or Japanese, when the song around the line is. Everything else passes through.
+     *
+     * A line with kana never comes here: the dictionary must see a Japanese word whole (食 and
+     * べる on their own are shoku and beru, together taberu), so kana and kanji stay one line.
+     */
+    private static String mixed(String text, boolean japanese, Tokenizer t) {
+        StringBuilder sb = new StringBuilder(text.length() * 3);
+        int i = 0;
+        while (i < text.length()) {
+            char from = text.charAt(i);
+            boolean ko = HangulRomaji.isSyllable(from);
+            boolean cn = isHan(from);
+            int j = i + 1;
+            while (j < text.length()) {
+                char c = text.charAt(j);
+                if (ko ? !HangulRomaji.isSyllable(c) : cn ? !isHan(c)
+                        : HangulRomaji.isSyllable(c) || isHan(c)) break;
+                j++;
+            }
+            String run = text.substring(i, j);
+            String read;
+            if (ko) read = HangulRomaji.romanize(run);
+            else if (cn) read = japanese ? (t == null ? null : reading(t, run)) : pinyin(run);
+            else read = run;
+            if (read == null) return null;
+            if (!read.isEmpty()) {
+                if (sb.length() > 0 && spaced(sb.charAt(sb.length() - 1), read.charAt(0))) {
+                    sb.append(' ');
+                }
+                sb.append(read);
+            }
+            i = j;
+        }
+        return tidy(sb);
     }
 
     /** One line's reading, words spaced, the punctuation tight against what it belongs to. */
@@ -159,7 +200,11 @@ public final class LocalRomaji {
             }
             sb.append(piece);
         }
-        return sb.toString()
+        return tidy(sb);
+    }
+
+    private static String tidy(CharSequence s) {
+        return s.toString()
                 .replaceAll("\\s+([」』）】、。，．！？!?,.;:])", "$1")
                 .replaceAll("([「『（【])\\s+", "$1")
                 .replaceAll("\\s{2,}", " ")
