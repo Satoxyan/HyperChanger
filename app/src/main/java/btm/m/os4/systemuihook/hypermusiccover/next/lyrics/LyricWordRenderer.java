@@ -15,7 +15,8 @@ final class LyricWordRenderer {
     interface Colors {
         long ink(float alpha, float emphasis, boolean backing);
         default long ink(float alpha, float emphasis) { return ink(alpha, emphasis, false); }
-        long white(float alpha, float gain);
+        long white(float alpha, float gain, boolean backing);
+        default long white(float alpha, float gain) { return white(alpha, gain, false); }
         float glowGain(float glow);
     }
     static final int LIFT_MIN_MS = 320, GLOW_MIN_MS = 1000, GLOW_TAIL_MS = 380;
@@ -53,7 +54,7 @@ final class LyricWordRenderer {
             rowFeather = feather;
             rowSungA = sungA;
             rowUnsungA = unsungA;
-            drawSyllables(c, l, lay, p, xs, e, r, liftScale, glowOn, ms, masks, colors);
+            drawSyllables(c, l, lay, p, xs, e, r, liftScale, glowOn, ms, masks, colors, backing);
             p.setShader(null);
             p.setColor(0xFFFFFFFF);
         }
@@ -72,7 +73,7 @@ final class LyricWordRenderer {
      */
     void fill(Canvas c, StaticLayout lay, TextPaint p, float[] xs, float sung,
               float sungA, float unsungA, float e, Colors colors, int gradSlot,
-              LyricLine line, int ms, LyricGlowMask masks) {
+              boolean backing, LyricLine line, int ms, LyricGlowMask masks) {
         float feather = FEATHER_EM * p.getTextSize();
         int rows = lay.getLineCount();
         CharSequence text = lay.getText();
@@ -82,7 +83,7 @@ final class LyricWordRenderer {
         // the light around it is new.
         if (masks != null && line.hasWords()) {
             for (int r = 0; r < rows; r++) {
-                glowRow(c, text, line, lay, r, e, ms, masks, colors);
+                glowRow(c, text, line, lay, r, e, ms, masks, colors, backing);
             }
         }
         for (int r = 0; r < rows; r++) {
@@ -90,16 +91,17 @@ final class LyricWordRenderer {
             int save = c.save();
             c.clipRect(0f, lay.getLineTop(r), lay.getWidth(), lay.getLineBottom(r));
             if (sung >= re) {
-                p.setColor(colors.ink(sungA, e));
+                p.setColor(colors.ink(sungA, e, backing));
             } else if (sung <= rs) {
-                p.setColor(colors.ink(unsungA, 0f));
+                p.setColor(colors.ink(unsungA, 0f, backing));
             } else {
                 int ch = Math.max(rs, Math.min((int) sung, re - 1));
                 float f = clamp01(sung - ch);
                 float xa = xs[ch];
                 float xb = ch + 1 < re ? xs[ch + 1] : lay.getLineRight(r);
                 p.setColor(0xFFFFFFFF);
-                p.setShader(gradient(colors.ink(sungA, e), colors.ink(unsungA, 0f),
+                p.setShader(gradient(colors.ink(sungA, e, backing),
+                        colors.ink(unsungA, 0f, backing),
                         xa + (xb - xa) * f, feather, gradSlot));
             }
             lay.draw(c);
@@ -115,7 +117,7 @@ final class LyricWordRenderer {
      * where it is, sized as it is (user, 2026-12-15: "glow saja, tidak perlu ikut naik").
      */
     private void glowRow(Canvas c, CharSequence text, LyricLine line, StaticLayout lay, int r,
-                         float e, int ms, LyricGlowMask masks, Colors colors) {
+                         float e, int ms, LyricGlowMask masks, Colors colors, boolean backing) {
         int len = text.length();
         if (len == 0) return;
         int rs = lay.getLineStart(r), re = lay.getLineEnd(r);
@@ -140,14 +142,15 @@ final class LyricWordRenderer {
             for (int layer = 0; layer < LyricGlow.LAYERS; layer++) {
                 float weight = LyricGlow.weight(glow, layer);
                 if (weight <= 0f) continue;
-                glowPaint.setColor(colors.white(GLOW_ALPHA * glow * weight, g));
+                glowPaint.setColor(colors.white(GLOW_ALPHA * glow * weight, g, backing));
                 c.drawBitmap(halo.layers[layer], halo.left, baseline + halo.top, glowPaint);
             }
         }
     }
 
     private void drawSyllables(Canvas c, LyricLine l, StaticLayout lay, TextPaint p, float[] xs,
-                               float e, int r, float liftScale, boolean glowOn, int ms, LyricGlowMask masks, Colors colors) {
+                               float e, int r, float liftScale, boolean glowOn, int ms,
+                               LyricGlowMask masks, Colors colors, boolean backing) {
         // Belt and braces: every caller is supposed to have asked hasWords() first.
         if (l.sylStart == null) return;
         int count = l.sylStart.length;
@@ -178,7 +181,7 @@ final class LyricWordRenderer {
                     for (int layer = 0; layer < LyricGlow.LAYERS; layer++) {
                         float weight = LyricGlow.weight(glow, layer);
                         if (weight <= 0f) continue;
-                        glowPaint.setColor(colors.white(GLOW_ALPHA * glow * weight, g));
+                        glowPaint.setColor(colors.white(GLOW_ALPHA * glow * weight, g, backing));
                         c.drawBitmap(halo.layers[layer], halo.left, baseline - lift + halo.top, glowPaint);
                     }
                 }
@@ -189,11 +192,11 @@ final class LyricWordRenderer {
                 if (g > 1.001f) {
                     if (Float.isNaN(rowAt)) {
                         if (rowShader == null && l.sungChars(ms) >= ce) {
-                            p.setColor(colors.white(rowSungA, g));
+                            p.setColor(colors.white(rowSungA, g, backing));
                         }
                     } else {
-                        p.setShader(gradient(colors.white(rowSungA, g), colors.ink(rowUnsungA, 0f), rowAt,
-                                rowFeather, 2));
+                        p.setShader(gradient(colors.white(rowSungA, g, backing),
+                                colors.ink(rowUnsungA, 0f, backing), rowAt, rowFeather, 2));
                     }
                 }
                 c.drawTextRun(l.text, cs, ce, rs, re, x0, baseline - lift, false, p);
