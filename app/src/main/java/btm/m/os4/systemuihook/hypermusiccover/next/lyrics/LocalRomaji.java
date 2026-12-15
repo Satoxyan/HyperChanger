@@ -33,15 +33,22 @@ import btm.m.os4.systemuihook.hypermusiccover.next.Xp;
  * knew the song, and this knows only the dictionary. So nothing here runs while a lender still
  * has the line.
  *
- * The reading comes from IPADIC through Kuromoji: the line is segmented and each word's reading
- * is its pronunciation in katakana, which KanaRomaji turns into modified Hepburn. A kanji is
- * never romanised by guessing at it - the dictionary says how it is read, or the token is not
- * romanised at all.
+ * The line is read in the script it is written in, so every CJK lyric gets a reading:
+ *
+ * - kana, and kanji in a Japanese song: IPADIC through Kuromoji segments the line and gives each
+ *   word its reading in katakana, which KanaRomaji turns into modified Hepburn. A kanji is never
+ *   romanised by guessing at it - the dictionary says how it is read, or it is left alone.
+ * - hangul: HangulRomaji reads the syllable blocks with Revised Romanization, no dictionary.
+ * - hanzi in a Chinese song: pinyin, through the ICU transliterator this Android build ships.
+ *   A line of kanji alone is Japanese when the song around it is (kana anywhere in the lyric)
+ *   and Chinese when it is not, so a Mandarin lyric is never read as Japanese.
  *
  * The tokenizer is built on first need and kept: the dictionary is eight files and 32MB of
- * assets, and rebuilding it per song would be a second a song. The first build measures the
- * heap it leaves itself with, and gives up rather than crowd SystemUI out of memory - a lyric
- * with no romanisation is where this feature started, a SystemUI killed for it is worse.
+ * assets, and rebuilding it per song would be a second a song. It is only built when a line
+ * would actually be read by it - a Korean lyric pays nothing for a Japanese dictionary. The
+ * first build measures the heap it leaves itself with, and gives up rather than crowd SystemUI
+ * out of memory - a lyric with no romanisation is where this feature started, a SystemUI killed
+ * for it is worse.
  */
 public final class LocalRomaji {
 
@@ -67,24 +74,26 @@ public final class LocalRomaji {
         int gaps = LyricParse.romaGaps(lines);
         int bgGaps = LyricParse.bgRomaGaps(lines);
         if (gaps == 0 && bgGaps == 0) return lines;
-        Tokenizer t = tokenizer(ctx);
-        if (t == null) return lines;
+        // The song is Japanese when it is written with kana anywhere: only then is a line of
+        // kanji alone read as Japanese rather than as Chinese.
+        boolean japanese = japanese(lines);
+        Tokenizer t = needsTokenizer(lines, japanese) ? tokenizer(ctx) : null;
         List<LyricLine> out = new ArrayList<>(lines.size());
         int filled = 0;
         for (LyricLine line : lines) {
             LyricLine copy = line;
-            if (copy.roma == null && kana(copy)) {
-                String roma = LyricParse.romaOf(reading(t, copy.text), copy.text);
+            if (copy.roma == null) {
+                String roma = LyricParse.romaOf(romanise(copy.text, japanese, t), copy.text);
                 if (roma != null) {
                     copy = LyricParse.withRoma(copy, roma);
                     filled++;
                 }
             }
             // The backing vocal gets its own, under the line's reading and smaller: the voice
-            // sings in kana too, and a catalogue never carries one - it is part of this file.
+            // sings the same scripts, and a catalogue never carries one - it is part of this file.
             LyricLine bg = copy.bg;
-            if (bg != null && bg.roma == null && kana(bg)) {
-                String roma = LyricParse.romaOf(reading(t, bg.text), bg.text);
+            if (bg != null && bg.roma == null) {
+                String roma = LyricParse.romaOf(romanise(bg.text, japanese, t), bg.text);
                 if (roma != null) {
                     copy = LyricParse.withBg(copy, LyricParse.withRoma(bg, roma));
                     filled++;
@@ -96,6 +105,36 @@ public final class LocalRomaji {
         Xp.log(TAG + " romanised " + filled + " lines locally ("
                 + gaps + " lead, " + bgGaps + " backing)");
         return out;
+    }
+
+    /** The song is Japanese when any line of it is written with kana. */
+    private static boolean japanese(List<LyricLine> lines) {
+        for (LyricLine l : lines) {
+            if (kana(l.text)) return true;
+            if (l.bg != null && kana(l.bg.text)) return true;
+        }
+        return false;
+    }
+
+    /** The dictionary is only built when a line that still needs a reading would use it. */
+    private static boolean needsTokenizer(List<LyricLine> lines, boolean japanese) {
+        for (LyricLine l : lines) {
+            if (l.roma == null && readsJapanese(l.text, japanese)) return true;
+            if (l.bg != null && l.bg.roma == null && readsJapanese(l.bg.text, japanese)) return true;
+        }
+        return false;
+    }
+
+    private static boolean readsJapanese(String text, boolean japanese) {
+        return kana(text) || (japanese && han(text));
+    }
+
+    /** One line's reading, by the script it is written in; null when nothing here can read it. */
+    private static String romanise(String text, boolean japanese, Tokenizer t) {
+        if (kana(text)) return t == null ? null : reading(t, text);
+        if (HangulRomaji.hangul(text)) return HangulRomaji.romanize(text);
+        if (han(text)) return japanese ? (t == null ? null : reading(t, text)) : pinyin(text);
+        return null;
     }
 
     /** One line's reading, words spaced, the punctuation tight against what it belongs to. */
@@ -125,19 +164,72 @@ public final class LocalRomaji {
     }
 
     /**
-     * Whether the line is written with kana in it, so the dictionary reads it as Japanese.
+     * Whether the text is written with kana in it, so the dictionary reads it as Japanese.
      *
-     * Kanji alone is not enough: IPADIC would read a Chinese line - or a Japanese one of nothing
-     * but kanji - as Japanese whatever it is, and a wrong reading in the wrong language is worse
-     * than none. Kana means the line is Japanese, and it is kana the dictionary turns into Latin.
+     * Kanji alone is not enough on its own: IPADIC would read a Chinese line - or a Japanese one
+     * of nothing but kanji - as Japanese whatever it is, and a wrong reading in the wrong
+     * language is worse than none. Kana means the line is Japanese, and it is kana the dictionary
+     * turns into Latin; a line of kanji alone follows the song around it (see japanese()).
      */
-    private static boolean kana(LyricLine line) {
-        String text = line.text;
+    private static boolean kana(String text) {
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);
             if (c >= 0x3041 && c <= 0x30ff) return true;
         }
         return false;
+    }
+
+    /** Whether the text is written with hanzi (kanji) in it. */
+    private static boolean han(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            if (isHan(text.charAt(i))) return true;
+        }
+        return false;
+    }
+
+    private static boolean isHan(char c) {
+        return (c >= 0x3400 && c <= 0x4dbf) || (c >= 0x4e00 && c <= 0x9fff)
+                || (c >= 0xf900 && c <= 0xfaff);
+    }
+
+    /** ICU's Han-Latin transliterator, made once; null while this build does not ship one. */
+    private static android.icu.text.Transliterator hanLatin;
+    private static boolean hanLatinTried;
+
+    private static synchronized android.icu.text.Transliterator hanLatin() {
+        if (hanLatin != null || hanLatinTried) return hanLatin;
+        hanLatinTried = true;
+        try {
+            hanLatin = android.icu.text.Transliterator.getInstance("Han-Latin");
+            Xp.log(TAG + " pinyin ready: " + hanLatin.getID());
+        } catch (Throwable t) {
+            Xp.w(TAG + " no Han-Latin transliterator for pinyin: " + t);
+        }
+        return hanLatin;
+    }
+
+    /**
+     * Hanzi as pinyin, a syllable at a time and without the tone marks - a lyric row has no room
+     * for them. Every other character passes through as it is, so a mixed line keeps its words.
+     */
+    private static synchronized String pinyin(String text) {
+        android.icu.text.Transliterator tr = hanLatin();
+        if (tr == null) return null;
+        StringBuilder sb = new StringBuilder(text.length() * 4);
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (!isHan(c)) {
+                sb.append(c);
+                continue;
+            }
+            String p = tr.transliterate(String.valueOf(c));
+            p = java.text.Normalizer.normalize(p, java.text.Normalizer.Form.NFD)
+                    .replaceAll("\\p{M}+", "").trim();
+            if (p.isEmpty()) continue;
+            if (sb.length() > 0 && sb.charAt(sb.length() - 1) != ' ') sb.append(' ');
+            sb.append(p);
+        }
+        return sb.toString();
     }
 
     /** "*" is Kuromoji's way of saying the dictionary has no reading for this token. */
