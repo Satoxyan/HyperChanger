@@ -91,6 +91,9 @@ hyperos4-glass-blur-main/
 # Ignore project documentation
 /docs/
 
+# Local agent instructions stay on the machine that wrote them
+/AGENTS.md
+
 # Python inspection caches
 __pycache__/
 *.py[cod]
