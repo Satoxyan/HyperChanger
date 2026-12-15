@@ -249,25 +249,13 @@ final class LyricView extends View {
     private int mainDim = -1, mainLit = -1, bgDim = -1, bgLit = -1;
     private volatile int blurGeneration;
     private final LyricWordRenderer wordRenderer = new LyricWordRenderer();
-    /**
-     * The romanisation's ink, already the translation's dimmer one: drawRoma hands it the line's
-     * alpha with TRANS_ALPHA and the reveal on it, so nothing is applied twice here.
-     */
-    private final LyricWordRenderer.Colors romaColors = new LyricWordRenderer.Colors() {
-        @Override public long ink(float alpha, float emphasis, boolean backing) {
-            return translationInk(alpha, emphasis);
-        }
-        @Override public long white(float alpha, float gain) {
-            return translationInk(alpha, 0f, gain);
-        }
-        @Override public float glowGain(float glow) { return LyricView.glowGain(glow); }
-    };
-
     private final LyricWordRenderer.Colors wordColors = new LyricWordRenderer.Colors() {
         @Override public long ink(float alpha, float emphasis, boolean backing) {
             return LyricView.this.ink(alpha, emphasis, backing);
         }
-        @Override public long white(float alpha, float gain) { return LyricView.this.white(alpha, gain); }
+        @Override public long white(float alpha, float gain, boolean backing) {
+            return LyricView.this.white(alpha, gain, backing);
+        }
         @Override public float glowGain(float glow) { return LyricView.glowGain(glow); }
     };
 
@@ -2773,8 +2761,14 @@ final class LyricView extends View {
 
     /** The lead's selected color, retaining its opacity even in the HDR halo. */
     private long white(float alpha, float gain) {
+        return white(alpha, gain, false);
+    }
+
+    /** The same for either voice: a halo belongs to the row it lights, never to the line's. */
+    private long white(float alpha, float gain, boolean backing) {
         LyricAppearance a = appearance == null ? LyricAppearance.DEFAULT : appearance;
-        return blendInk(mainLit, mainLit, 1f, alpha * a.mainOpacity, gain);
+        int lit = backing ? bgLit : mainLit;
+        return blendInk(lit, lit, 1f, alpha * (backing ? a.bgOpacity : a.mainOpacity), gain);
     }
 
     /**
@@ -2810,7 +2804,10 @@ final class LyricView extends View {
         StaticLayout ro = roma[i];
         if (ro != null) {
             LyricLine l = lines.get(i);
-            float alpha = a * TRANS_ALPHA * transReveal();
+            // The reading wears its own line's colours, mode and opacity included - the user,
+            // 2026-12-15: "warnanya benar-benar samakan dengan induknya". Only the smaller size
+            // and the smaller paint set it apart.
+            float alpha = a * transReveal();
             int save = c.save();
             c.translate(0f, romaTop(i));
             int len = ro.getText().length();
@@ -2821,12 +2818,12 @@ final class LyricView extends View {
                 float level = INACTIVE + (1f - INACTIVE) * e;
                 float sung = l.sungChars(ms) * len / l.text.length();
                 wordRenderer.fill(c, ro, ro.getPaint(), charXFor(i, ro, len, charXRoma), sung,
-                        alpha * level, alpha * INACTIVE, e, romaColors, 3, l, ms,
+                        alpha * level, alpha * INACTIVE, e, wordColors, 3, false, l, ms,
                         romaGlowMasks[i]);
             } else {
                 // Line-timed, or the AOD's still frame: the whole reading lit with the line's own
                 // lamp, rather than wiped across a line that was never timed word by word.
-                ro.getPaint().setColor(android.graphics.Color.toArgb(translationInk(alpha, e)));
+                ro.getPaint().setColor(android.graphics.Color.toArgb(ink(alpha, e)));
                 ro.draw(c);
                 ro.getPaint().setColor(0xFFFFFFFF);
             }
@@ -2848,7 +2845,7 @@ final class LyricView extends View {
         StaticLayout r = bgRoma[i];
         if (r == null) return;
         LyricLine bg = lines.get(i).bg;
-        float alpha = a * TRANS_ALPHA * transReveal();
+        float alpha = a * transReveal();
         int save = c.save();
         c.translate(0f, bgRomaTop(i));
         int len = r.getText().length();
@@ -2856,10 +2853,10 @@ final class LyricView extends View {
             float level = INACTIVE + (1f - INACTIVE) * e;
             float sung = bg.sungChars(ms) * len / bg.text.length();
             wordRenderer.fill(c, r, r.getPaint(), charXFor(i, r, len, charXRomaBg), sung,
-                    alpha * level, alpha * INACTIVE, e, romaColors, 2, bg, ms,
+                    alpha * level, alpha * INACTIVE, e, wordColors, 2, true, bg, ms,
                     bgRomaGlowMasks[i]);
         } else {
-            r.getPaint().setColor(android.graphics.Color.toArgb(translationInk(alpha, e)));
+            r.getPaint().setColor(android.graphics.Color.toArgb(ink(alpha, e, true)));
             r.draw(c);
             r.getPaint().setColor(0xFFFFFFFF);
         }

@@ -41,7 +41,9 @@ public final class CompactLyricsRenderer {
         @Override public long ink(float alpha, float emphasis, boolean backing) {
             return wordInk(alpha, emphasis);
         }
-        @Override public long white(float alpha, float gain) { return wordInk(alpha, 1f); }
+        @Override public long white(float alpha, float gain, boolean backing) {
+            return wordInk(alpha, 1f);
+        }
         @Override public float glowGain(float glow) { return 1f; }
     };
     private static int layoutWidth;
