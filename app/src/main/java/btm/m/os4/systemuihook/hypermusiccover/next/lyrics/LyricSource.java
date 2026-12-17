@@ -1092,7 +1092,10 @@ public final class LyricSource {
         // Every copy of the song has had its say and a line or two is still bare: the local
         // dictionary reads them itself. Last of all, so a catalogue's reading - made by someone
         // who knew the song - always wins over one assembled from IPADIC.
-        if ((want[1] || bgRomaGaps > 0) && !superseded(gen)) {
+        // Not gated on want[1]: the quarter-left rule is about asking another catalogue, and the
+        // last few holes it leaves are exactly what the dictionary is here to read (おや？ and
+        // ユーレカユーレカ in Ghost Train, 2026-12-17).
+        if (!superseded(gen)) {
             List<LyricLine> read = LocalRomaji.fill(ctx, b.lines);
             if (read != b.lines) {
                 b.lines = read;
