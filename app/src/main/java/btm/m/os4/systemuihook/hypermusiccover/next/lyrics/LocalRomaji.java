@@ -53,6 +53,8 @@ import btm.m.os4.systemuihook.hypermusiccover.next.Xp;
 public final class LocalRomaji {
 
     private static final String TAG = "MCLyric";
+    /** The kanji iteration mark: a word the dictionary gave us on its own, saying itself twice. */
+    private static final String ITERATION = "々";
     private static final String MODULE = "btm.m.os4.systemuihook";
     private static final String DIR = "kuromoji/";
     /** Enough left free for SystemUI itself after the dictionary is in. */
@@ -189,13 +191,21 @@ public final class LocalRomaji {
     /** One line's reading, words spaced, the punctuation tight against what it belongs to. */
     private static String reading(Tokenizer t, String text) {
         StringBuilder sb = new StringBuilder(text.length() * 3);
+        String said = null;
         for (Token token : t.tokenize(text)) {
             String reading = token.getPronunciation();
             if (!usable(reading)) reading = token.getReading();
             if (!usable(reading)) reading = token.getSurface();
+            // The dictionary reads 上々 whole, but beside an ASCII bracket it sometimes splits
+            // the word and hands the iteration mark over alone (雷雨 でも気分は(上々), 2026-12-17).
+            // The mark says the word before it again, so it is read with that word's reading
+            // rather than left standing as itself under the line.
+            boolean repeat = ITERATION.equals(reading) && said != null;
+            if (repeat) reading = said;
+            else if (!reading.trim().isEmpty()) said = reading;
             String piece = KanaRomaji.romanize(reading);
             if (piece.isEmpty()) continue;
-            if (sb.length() > 0 && spaced(sb.charAt(sb.length() - 1), piece.charAt(0))) {
+            if (sb.length() > 0 && !repeat && spaced(sb.charAt(sb.length() - 1), piece.charAt(0))) {
                 sb.append(' ');
             }
             sb.append(piece);

@@ -191,7 +191,26 @@ object LyricParse {
         // and the reading on screen ended mid-sentence (Yararara, 2026-12-14). The words say
         // which entries are one line's, split or whole, so they are asked first; the time stays
         // the answer for a copy whose words differ by a kanji or a kana.
-        val read = if (romas) readings(other) else emptyList()
+        val read = ArrayList<Pair<String, String>>()
+        val timed = ArrayList<Triple<Int, String, Int>>()
+        if (romas) for (o in other) {
+            val raw = o.roma ?: continue
+            val r = romaOf(raw, o.text) ?: continue
+            val key = normKey(o.text)
+            val pair = if (key.isEmpty()) -1 else read.size.also { read.add(key to r) }
+            timed.add(Triple(o.start - shift, r, pair))
+        }
+        val textJoins = Array(own.size) { i ->
+            val key = normKey(own[i].text)
+            if (read.isEmpty() || key.isEmpty()) null else joinedSpan(key, read)
+        }
+        // The words differ slightly when the other copy split a line in a different place
+        // (ダダダダサいダサい愚かだな against ダサいダサい + 愚かだな, Ghost Train, 2026-12-17),
+        // so its words cannot join them; its timings can. Every reading it placed inside one of
+        // our lines belongs to that line, except the ones another of our lines already took by
+        // its words - さて begins inside the long line's span but is a line of its own.
+        val claimed = HashSet<Int>()
+        for (j in textJoins) j?.second?.let { claimed.addAll(it) }
         var nt = 0
         var nr = 0
         val out = own.mapIndexed { i, line ->
@@ -201,8 +220,19 @@ object LyricParse {
                 l = withTranslation(l, t)
                 nt++
             }
-            val r = romaOf(joinedReading(normKey(l.text), read), l.text)
-                ?: romaOf(ro?.get(i), l.text)
+            var r = romaOf(textJoins[i]?.first, l.text)
+            if (r == null && timed.isNotEmpty()) {
+                val to = if (line.end > line.start) line.end else own.getOrNull(i + 1)?.start ?: Int.MAX_VALUE
+                val sb = StringBuilder()
+                for ((at, raw, pair) in timed) {
+                    if (at < line.start || at >= to) continue
+                    if (pair >= 0 && pair in claimed) continue
+                    if (sb.isNotEmpty()) sb.append(' ')
+                    sb.append(raw)
+                }
+                r = romaOf(sb.toString(), l.text)
+            }
+            if (r == null) r = romaOf(ro?.get(i), l.text)
             if (r != null && l.roma == null) {
                 l = withRoma(l, r)
                 nr++
@@ -297,7 +327,11 @@ object LyricParse {
      * The readings of the consecutive source lines that spell `key`, run together, or null.
      * A chorus repeats a line and its reading with it, so the first run wins (dots).
      */
-    private fun joinedReading(key: String, pairs: List<Pair<String, String>>): String? {
+    private fun joinedReading(key: String, pairs: List<Pair<String, String>>): String? =
+        joinedSpan(key, pairs)?.first
+
+    /** [joinedReading], also naming the readings it used so another line may not take them. */
+    private fun joinedSpan(key: String, pairs: List<Pair<String, String>>): Pair<String, IntRange>? {
         for (start in pairs.indices) {
             if (!key.startsWith(pairs[start].first)) continue
             val parts = ArrayList<String>()
@@ -305,7 +339,7 @@ object LyricParse {
             for (k in start until minOf(start + MAX_JOIN, pairs.size)) {
                 acc += pairs[k].first
                 parts.add(pairs[k].second)
-                if (acc == key) return parts.joinToString(" ")
+                if (acc == key) return parts.joinToString(" ") to (start until k + 1)
                 if (!key.startsWith(acc)) break
             }
         }
