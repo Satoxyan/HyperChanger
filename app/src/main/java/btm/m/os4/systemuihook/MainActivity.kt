@@ -367,7 +367,7 @@ private enum class PageId {
     GESTURE_HANDLE_STYLE, DESKTOP, DESKTOP_FOLDER, DESKTOP_DOCK, DESKTOP_ICONS_AND_MATERIAL, DESKTOP_LAUNCH_ANIMATION, DESKTOP_RECENTS, DESKTOP_MATERIAL, DESKTOP_CUSTOM_ICONS, DESKTOP_CUSTOM_ICON_PACKS,
     ISLAND, ISLAND_COLLAPSED, ISLAND_EXPANDED, ISLAND_EXPANDED_BACKGROUND, ISLAND_NOTIFICATION, ISLAND_SIMULATION, IOS_NOTIFICATION_CENTER, IOS_NOTIFICATION_HEADER_SETTINGS, UNLOCK_ISLAND, NOTIFICATION_RESTRICTIONS, NOTIFICATION_MEDIA_CARD,
     STATUS, STATUS_BAR_SECTION, CONTROL_CENTER_SECTION, STATUS_ADJUSTMENT, STATUS_BAR_LEFT_ICONS, STATUS_SIGNAL_CUSTOMIZATION, STATUS_SIGNAL_TUNING, CONTROL,
-    LOCK, LOCK_APPEARANCE, LOCK_CLOCK_STATUS, LOCK_NOTIFICATION_ISLAND, LOCK_MEDIA, LOCK_WIDGETS, LOCK_BOTTOM_SHORTCUTS, LOCKSCREEN_MUSIC, LOCKSCREEN_LYRIC_SOURCES, LOCKSCREEN_CAPSULE, LOCKSCREEN_SHORTCUT_BACKGROUND, LIFT_TO_WAKE_SCHEDULE, LOCKSCREEN_WIDGET_EDITOR, LOCKSCREEN_WIDGET_BACKGROUND, LYRIC_LIBRARY, RASTER_WALLPAPER,
+    LOCK, LOCK_APPEARANCE, LOCK_CLOCK_STATUS, LOCK_NOTIFICATION_ISLAND, LOCK_MEDIA, LOCK_WIDGETS, LOCK_BOTTOM_SHORTCUTS, LOCKSCREEN_MUSIC, LOCKSCREEN_LYRIC_SOURCES, LOCKSCREEN_LYRIC_OFFSETS, LOCKSCREEN_CAPSULE, LOCKSCREEN_SHORTCUT_BACKGROUND, LIFT_TO_WAKE_SCHEDULE, LOCKSCREEN_WIDGET_EDITOR, LOCKSCREEN_WIDGET_BACKGROUND, LYRIC_LIBRARY, RASTER_WALLPAPER,
     SUPER_XIAOAI, SUPER_XIAOAI_ASSISTANT, SUPER_XIAOAI_IME,
     CAMERA, CAMERA_PALETTE,
     SYSTEM_UPDATE, SYSTEM_UPDATE_APPEARANCE, SYSTEM_UPDATE_CONTROL, SYSTEM_UPDATE_SPOOF, SYSTEM_UPDATE_UI,
@@ -475,6 +475,7 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.LOCK_BOTTOM_SHORTCUTS,
     PageId.LOCKSCREEN_MUSIC,
     PageId.LOCKSCREEN_LYRIC_SOURCES,
+    PageId.LOCKSCREEN_LYRIC_OFFSETS,
     PageId.LOCKSCREEN_CAPSULE,
     PageId.LOCKSCREEN_SHORTCUT_BACKGROUND,
     PageId.LIFT_TO_WAKE_SCHEDULE,
@@ -969,6 +970,7 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.LOCK -> "锁屏 时钟 壁纸 小组件 keyguard lockscreen clock wallpaper widgets"
     PageId.LOCKSCREEN_MUSIC -> "锁屏 音乐 专辑 封面 歌词 lockscreen music album cover lyrics"
     PageId.LOCKSCREEN_LYRIC_SOURCES -> "锁屏 歌词 来源 优先级 排序 拖拽 在线 lyrics source priority order drag online"
+    PageId.LOCKSCREEN_LYRIC_OFFSETS -> "锁屏 歌词 偏移 延迟 提前 时间 lyrics offset delay advance timing"
     PageId.LOCKSCREEN_CAPSULE -> "锁屏 胶囊 通知 媒体 lockscreen capsule notification media"
     PageId.LOCKSCREEN_WIDGET_EDITOR -> "锁屏 小组件 编辑 电量 天气 lockscreen widgets editor battery weather"
     PageId.LOCKSCREEN_SHORTCUT_BACKGROUND -> "锁屏 快捷功能 背景 手电筒 相机 lockscreen shortcuts flashlight camera"
@@ -6913,6 +6915,7 @@ private fun Detail(
         PageId.LOCKSCREEN_CLOCK_FONT_LIBRARY -> LockscreenClockFontLibraryPage(back)
         PageId.LOCKSCREEN_MUSIC -> MusicLockscreenPage(settings, update, openPage, back)
         PageId.LOCKSCREEN_LYRIC_SOURCES -> MusicLockscreenLyricSourcePage(back)
+        PageId.LOCKSCREEN_LYRIC_OFFSETS -> LyricOffsetPage(back)
         PageId.LOCKSCREEN_CAPSULE -> LockscreenCapsule(lockscreenCapsuleSettings, updateLockscreenCapsule, back)
         PageId.LOCKSCREEN_SHORTCUT_BACKGROUND -> LockscreenShortcutBackgroundPage(back)
         PageId.LIFT_TO_WAKE_SCHEDULE -> LiftToWakeSchedulePage(back)
@@ -17813,6 +17816,11 @@ private fun HyperMusicCoverOptions(section: HyperMusicCoverSection, open: (PageI
                         onClick = { open(PageId.LOCKSCREEN_LYRIC_SOURCES) },
                     )
                 }
+                SharedViewArrowPreference(
+                    title = tr("hmcLyricOffset", "歌词偏移"),
+                    summary = tr("hmcLyricOffsetSummary", "按歌曲和来源调整歌词时间"),
+                    onClick = { open(PageId.LOCKSCREEN_LYRIC_OFFSETS) },
+                )
                 SharedViewArrowPreference(
                     title = tr("hmcLyricClearCache", "删除已缓存歌词"),
                     summary = tr("hmcLyricClearCacheSummary", "清除已记住和已下载的在线歌词，并重新查找当前歌曲"),

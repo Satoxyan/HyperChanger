@@ -5,6 +5,7 @@ package btm.m.os4.systemuihook.hypermusiccover.next;
 import btm.m.os4.systemuihook.hypermusiccover.next.island.MiniPlayerRuntime;
 import java.util.List;
 import btm.m.os4.systemuihook.hypermusiccover.next.immersive.ImmersiveHost;
+import btm.m.os4.systemuihook.hypermusiccover.next.lyrics.LockLyrics;
 import android.content.Context;
 import android.view.GestureDetector;
 import android.view.MotionEvent;
@@ -396,6 +397,24 @@ public final class LockTaps {
                     // swipe up would otherwise also be swipe-to-unlock.
                     try {
                         if (MiniPlayerRuntime.routeTouch(ev)) return Boolean.TRUE;
+                    } catch (Throwable ignored) {
+                    }
+                    // A vertical drag on the lyric page browses the lines; the shade is cancelled
+                    // the moment the gesture is recognised, so swipe-to-unlock does not also fire.
+                    try {
+                        int lyric = LockLyrics.browseTouch(ev);
+                        if (lyric == LockLyrics.TOUCH_CANCEL_SHADE) {
+                            MotionEvent cancel = MotionEvent.obtain(ev);
+                            cancel.setAction(MotionEvent.ACTION_CANCEL);
+                            try {
+                                feedTap(cancel);
+                                chain.proceed(new Object[]{cancel});
+                            } finally {
+                                cancel.recycle();
+                            }
+                            return Boolean.TRUE;
+                        }
+                        if (lyric == LockLyrics.TOUCH_TAKE) return Boolean.TRUE;
                     } catch (Throwable ignored) {
                     }
                     // A downward swipe on the media card folds it back into the mini player. Seen

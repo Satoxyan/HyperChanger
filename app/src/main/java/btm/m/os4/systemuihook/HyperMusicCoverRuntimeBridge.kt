@@ -213,6 +213,7 @@ object HyperMusicCoverRuntimeBridge {
         send("lyricstyle") { putExtra("key", "size"); putExtra("v", s.lyricsSize) }
         send("lyricstyle") { putExtra("key", "bgsize"); putExtra("v", s.lyricsBackgroundSize) }
         send("lyricstyle") { putExtra("key", "hint"); putExtra("v", readLyricSourceOffsetDp(prefs)) }
+        send("lyricoffset") { putExtra("json", readLyricOffsetSettings(prefs).json()) }
         send("lyricappearance") { putExtra("json", s.lyricAppearance) }
         val fullLyrics = lyrics && (prefs.getBoolean("lockscreen_music_lyrics_enabled", false) ||
             prefs.getBoolean("lockscreen_mini_player_lyrics_enabled", false))
