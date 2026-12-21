@@ -361,6 +361,16 @@ final class LyricView extends View {
     private boolean dotsWasShowing;
     private int focusKey = Integer.MIN_VALUE;
     private int ms;
+    /** Browsing the lines by hand: the page follows the finger, playback keeps moving under it. */
+    static final long BROWSE_HOLD_MS = 3000L;
+    private boolean browsing;
+    private int browseVersion;
+    private float browseAccum;
+    private float browseVel;
+    private long browseLastAt;
+    private long browseFrameAt;
+    private long browseReleasedAt;
+    private boolean browseDirty;
     private float show;
     /**
      * The island pop (POP_*): which way it is going, when a departure began, and whether this
@@ -493,6 +503,113 @@ final class LyricView extends View {
         kick();
     }
 
+    // ------------------------------------------------------------------ browsing by hand
+
+    /** The page is up and can be dragged: the band is measured, the lines are laid out. */
+    boolean browseReady() {
+        return isAttachedToWindow() && bandOk && show > 0.003f && focus >= 0 && !lines.isEmpty()
+                && !LockLyrics.lines().isEmpty();
+    }
+
+    /** Whether a touch at this screen y belongs to the lyric band. */
+    boolean inBand(float screenY) {
+        getLocationOnScreen(loc);
+        return screenY >= loc[1] + bandTop && screenY <= loc[1] + bandBottom;
+    }
+
+    /** The finger went down: start translating the page by the drag. */
+    void beginBrowse() {
+        if (!browseReady()) return;
+        browsing = true;
+        browseVersion = LockLyrics.version();
+        browseAccum = 0f;
+        browseVel = 0f;
+        browseReleasedAt = 0L;
+        browseLastAt = now();
+        browseFrameAt = browseLastAt;
+        browseDirty = true;
+        java.util.Arrays.fill(vel, 0f);
+        // Scroll mode keeps every line sharp; blur returns with the live focus after timeout.
+        java.util.Arrays.fill(blur, 0f);
+        Xp.log(TAG + "browse from line " + focus);
+        kick();
+    }
+
+    /**
+     * The finger moved by dy this event: translate the page by that much. The whole page moves
+     * as one piece - crossing a line never retargets focus or re-centres the layout, which is
+     * what made a slow drag jump at every line boundary. Live playback keeps advancing beneath
+     * the offset, so the active line never pauses for the gesture.
+     */
+    void browseBy(float dy) {
+        if (!browsing || lines.isEmpty() || height.length != lines.size()) return;
+        long at = now();
+        if (browseReleasedAt == 0L && browseLastAt != 0L) {
+            long gap = at - browseLastAt;
+            if (gap > 0 && gap < 100) {
+                float v = dy / gap;
+                browseVel = browseVel * 0.5f + v * 0.5f;
+            }
+        }
+        browseLastAt = at;
+        float next = Math.max(browseMinAccum(), Math.min(browseMaxAccum(), browseAccum + dy));
+        if (next == browseAccum) return;
+        browseAccum = next;
+        browseDirty = true;
+        invalidate();
+    }
+
+    /** The furthest the page can move down before the first line reaches the band's centre. */
+    private float browseMaxAccum() {
+        float top = anchorY() + transition.position(0) - scroll[0];
+        float want = (bandTop + bandBottom) / 2f - height[0] / 2f;
+        return Math.max(0f, want - top);
+    }
+
+    /** The furthest the page can move up before the last line reaches the band's centre. */
+    private float browseMinAccum() {
+        int last = lines.size() - 1;
+        float top = anchorY() + transition.position(last) - scroll[last];
+        float want = (bandTop + bandBottom) / 2f - height[last] / 2f;
+        return Math.min(0f, want - top);
+    }
+
+    /** The finger lifted: the page stays where it is, and the return starts counting now. */
+    void endBrowse() {
+        if (!browsing) return;
+        browseReleasedAt = now();
+        browseFrameAt = browseReleasedAt;
+        browseLastAt = 0L;
+        kick();
+    }
+
+    /** Still browsing: a fresh finger cancels the return timer and stops the fling. */
+    boolean isBrowsing() {
+        return browsing;
+    }
+
+    void holdBrowse() {
+        if (!browsing) return;
+        browseReleasedAt = 0L;
+        browseFrameAt = 0L;
+        browseVel = 0f;
+        browseLastAt = now();
+        kick();
+    }
+
+    /** Stop browsing without the return animation - the lines are gone or the page left. */
+    void cancelBrowse() {
+        if (!browsing) return;
+        browsing = false;
+        browseAccum = 0f;
+        browseVel = 0f;
+        browseReleasedAt = 0L;
+        browseFrameAt = 0L;
+        browseLastAt = 0L;
+        browseDirty = false;
+        kick();
+    }
+
     /**
      * The playback time after pos at which the stack next moves, or -1 if it will not. The AOD's
      * still mode wakes the phone for these moments and no others, so every way the focus can move
@@ -545,6 +662,12 @@ final class LyricView extends View {
         removeCallbacks(frame);
         looping = false;
         lastLoopFrame = 0L;
+        browsing = false;
+        browseReleasedAt = 0L;
+        browseVel = 0f;
+        browseLastAt = 0L;
+        browseFrameAt = 0L;
+        browseDirty = false;
         CompactLyricsRenderer.cancelPageMorph();
         super.onDetachedFromWindow();
     }
@@ -567,8 +690,40 @@ final class LyricView extends View {
         if (now == lastStep) return false;
         float dt = lastStep == 0L ? 0f : Math.min(0.05f, (now - lastStep) / 1000f);
         lastStep = now;
+        if (browsing) {
+            if (LockLyrics.version() != browseVersion || lines.isEmpty() || !browseReady()) {
+                browsing = false;
+                browseAccum = 0f;
+                browseReleasedAt = 0L;
+                browseVel = 0f;
+            } else if (browseReleasedAt != 0L) {
+                long since = now - browseFrameAt;
+                if (since > 0 && browseVel != 0f) {
+                    browseBy(browseVel * since);
+                    browseVel *= (float) Math.exp(-since / 250f);
+                    if (Math.abs(browseVel) < 0.02f) browseVel = 0f;
+                }
+                browseFrameAt = now;
+                if (now - browseReleasedAt >= BROWSE_HOLD_MS) {
+                    // Keep the page where the finger left it, then let the seek spring bring it
+                    // back. Only scroll moves: aim and nextAim stay the live target, so the
+                    // spring returns even when playback has not moved to another line.
+                    if (browseAccum != 0f) {
+                        for (int i = 0; i < scroll.length; i++) scroll[i] -= browseAccum;
+                        browseAccum = 0f;
+                    }
+                    browsing = false;
+                    browseReleasedAt = 0L;
+                    browseVel = 0f;
+                    jumpedAt = now;
+                    Xp.log(TAG + "browse back to live");
+                }
+            }
+        }
 
-        boolean changed = followAodDim();
+        boolean changed = browseDirty;
+        browseDirty = false;
+        changed |= followAodDim();
         changed |= followHostAlpha();
         changed |= followBouncer(dt);
         // Before the band below, which reads this view's scale.
@@ -709,7 +864,7 @@ final class LyricView extends View {
         focus = oldFocus;
         dotsFor = oldDots;
         boolean centerChanged = Math.abs(centeredAnchor - anchorFix) > 0.01f;
-        if (centerChanged) {
+        if (centerChanged && !browsing) {
             if (!initialFocus) LyricTransition.shift(centeredAnchor - anchorFix, scroll, aim, nextAim);
             anchorFix = centeredAnchor;
             changed = true;
@@ -813,12 +968,14 @@ final class LyricView extends View {
                 dropBlurred(i);
                 continue;
             }
-            // Position: the line's own ripple delay, then the move's spring.
             boolean started = still || now >= aimAt[i];
-            int motion = LyricMotion.step(i, scroll, aim, nextAim, vel, aimAt,
-                    now, dt, still, springK, springC, speedCap);
-            changed |= motion != 0;
-            why |= motion;
+            // Browsing freezes only the vertical scroll spring; the active line keeps its fill.
+            if (!browsing) {
+                int motion = LyricMotion.step(i, scroll, aim, nextAim, vel, aimAt,
+                        now, dt, still, springK, springC, speedCap);
+                changed |= motion != 0;
+                why |= motion;
+            }
 
             LyricLine l = lines.get(i);
             boolean focused = dotsFor < 0 && singing.contains(i);
@@ -866,11 +1023,12 @@ final class LyricView extends View {
 
     /** The blur a line is heading for: none on the focus, then by distance. */
     private float blurTarget(int i) {
+        if (browsing) return 0f;
         return blurFor(rowsFromFocus(i));
     }
 
     private boolean moving(int i) {
-        return aim[i] != nextAim[i] || scroll[i] != aim[i] || vel[i] != 0f;
+        return !browsing && (aim[i] != nextAim[i] || scroll[i] != aim[i] || vel[i] != 0f);
     }
 
     /**
@@ -1308,6 +1466,8 @@ final class LyricView extends View {
 
     private boolean needsFrames() {
         if (!isAttachedToWindow()) return false;
+        if (LyricWindow.parked(this)) return false;
+        if (browsing && browseReleasedAt != 0L) return true;
         if (CompactLyricsRenderer.pageMorphActive()) return true;
         if (show != showTarget()) return true;
         if (popMode == POP_IN || popMode == POP_OUT) return true;
@@ -1946,7 +2106,8 @@ final class LyricView extends View {
     private boolean rowOnScreen(int index) {
         if (transition.alpha(index) <= 0.003f) return false;
         float center = (bandTop + bandBottom) / 2f;
-        float top = center + (LyricTransition.scaledTop(anchorY() + transition.position(index) - scroll[index],
+        float shift = browsing ? browseAccum : 0f;
+        float top = center + (LyricTransition.scaledTop(anchorY() + transition.position(index) - scroll[index] + shift,
                 height[index], scale[index]) - center) * transition.fit;
         return top <= bandBottom && top + height[index] * scale[index] * transition.fit >= bandTop;
     }
@@ -2050,7 +2211,8 @@ final class LyricView extends View {
             // scroll carries them off the band (user, 2026-12-12). Nor does the row fade again as
             // it goes above the focus - the dim they faded to is the dim they keep.
             if (!Float.isNaN(dotsTop[i])) {
-                float dy = anchor + dotsTop[i] + transition.position(i) - base[i] - scroll[i];
+                float dy = anchor + dotsTop[i] + transition.position(i) - base[i] - scroll[i]
+                        + (browsing ? browseAccum : 0f);
                 float screenDots = center + (dy - center) * groupScale;
                 float dh = DOTS_SLOT_EM * textPx;
                 float dEdge = Math.min(clamp01((screenDots - bandTop) / fade),
@@ -2060,7 +2222,8 @@ final class LyricView extends View {
                 if (!spent && (dotsFor >= 0 ? i < dotsFor : i <= focus)) da *= ABOVE_ALPHA;
                 if (da > 0.003f) drawDots(canvas, i, side, dy, da);
             }
-            float y = anchor + transition.position(i) - scroll[i];
+            float y = anchor + transition.position(i) - scroll[i]
+                    + (browsing ? browseAccum : 0f);
             float screenY = center + (LyricTransition.scaledTop(y, height[i], scale[i]) - center) * groupScale;
             float screenBottom = screenY + height[i] * scale[i] * groupScale;
             if (screenY > bandBottom) continue;

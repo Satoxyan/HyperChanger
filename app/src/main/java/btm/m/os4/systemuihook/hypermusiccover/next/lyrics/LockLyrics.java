@@ -15,7 +15,9 @@ import android.media.session.MediaController;
 import android.media.session.PlaybackState;
 import android.os.SystemClock;
 import android.util.Log;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 
 import java.util.ArrayList;
@@ -1495,6 +1497,116 @@ public final class LockLyrics {
         Main.main().removeCallbacks(WATCH);
     }
 
+    // ------------------------------------------------------------------ browsing the page by hand
+
+    /** Touch routing answers from browseTouch(): the shade keeps, consumes, or cancels on. */
+    public static final int TOUCH_PASS = 0, TOUCH_TAKE = 1, TOUCH_CANCEL_SHADE = 2;
+    private static boolean sBrowseCandidate, sBrowseTaking, sBrowseSwallow;
+    private static float sBrowseDownX, sBrowseDownY, sBrowseLastY, sBrowseSlop;
+
+    /**
+     * A vertical drag that starts on the lyric band browses the lines instead of reaching the
+     * lock screen. Until the finger passes the touch slop the gesture is left alone, so taps and
+     * two-finger taps still work as they always did.
+     */
+    public static int browseTouch(MotionEvent ev) {
+        LyricView v = sView;
+        if (v == null || !wantsShown() || !v.browseReady()) {
+            if (sBrowseSwallow) {
+                int action = ev.getActionMasked();
+                if (sBrowseTaking) {
+                    sBrowseTaking = false;
+                    if (v != null) v.cancelBrowse();
+                }
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    sBrowseSwallow = false;
+                }
+                sBrowseCandidate = false;
+                return TOUCH_TAKE;
+            }
+            sBrowseCandidate = sBrowseTaking = false;
+            return TOUCH_PASS;
+        }
+        switch (ev.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                sBrowseTaking = sBrowseSwallow = false;
+                sBrowseCandidate = false;
+                if (ev.getPointerCount() != 1 || !v.inBand(ev.getRawY())) return TOUCH_PASS;
+                v.holdBrowse();
+                sBrowseCandidate = true;
+                sBrowseDownX = ev.getRawX();
+                sBrowseDownY = sBrowseLastY = ev.getRawY();
+                android.content.Context ctx = Main.sAppCtx;
+                sBrowseSlop = ctx == null ? 48f
+                        : ViewConfiguration.get(ctx).getScaledTouchSlop();
+                return TOUCH_PASS;
+            case MotionEvent.ACTION_MOVE:
+                if (sBrowseTaking) {
+                    float y = ev.getRawY();
+                    v.browseBy(y - sBrowseLastY);
+                    sBrowseLastY = y;
+                    v.kick();
+                    return TOUCH_TAKE;
+                }
+                if (!sBrowseCandidate) return TOUCH_PASS;
+                if (ev.getPointerCount() != 1) {
+                    sBrowseCandidate = false;
+                    return TOUCH_PASS;
+                }
+                float dx = ev.getRawX() - sBrowseDownX;
+                float dy = ev.getRawY() - sBrowseDownY;
+                if (Math.abs(dy) > sBrowseSlop && Math.abs(dy) > Math.abs(dx)) {
+                    sBrowseCandidate = false;
+                    sBrowseTaking = sBrowseSwallow = true;
+                    sBrowseLastY = ev.getRawY();
+                    if (!v.isBrowsing()) v.beginBrowse();
+                    v.browseBy(dy);
+                    v.kick();
+                    return TOUCH_CANCEL_SHADE;
+                }
+                return TOUCH_PASS;
+            case MotionEvent.ACTION_UP:
+                if (sBrowseTaking) {
+                    sBrowseCandidate = false;
+                    sBrowseTaking = sBrowseSwallow = false;
+                    v.endBrowse();
+                    return TOUCH_TAKE;
+                }
+                if (sBrowseSwallow) {
+                    sBrowseCandidate = false;
+                    sBrowseSwallow = false;
+                    return TOUCH_TAKE;
+                }
+                if (sBrowseCandidate) {
+                    sBrowseCandidate = false;
+                    if (v.isBrowsing()) v.endBrowse();
+                }
+                return TOUCH_PASS;
+            case MotionEvent.ACTION_CANCEL:
+                sBrowseCandidate = false;
+                if (sBrowseTaking) {
+                    sBrowseTaking = sBrowseSwallow = false;
+                    v.cancelBrowse();
+                    return TOUCH_TAKE;
+                }
+                if (sBrowseSwallow) {
+                    sBrowseSwallow = false;
+                    return TOUCH_TAKE;
+                }
+                return TOUCH_PASS;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                sBrowseCandidate = false;
+                if (sBrowseTaking) {
+                    sBrowseTaking = false;
+                    v.cancelBrowse();
+                    return TOUCH_TAKE;
+                }
+                return TOUCH_PASS;
+            default:
+                return sBrowseTaking || sBrowseSwallow ? TOUCH_TAKE : TOUCH_PASS;
+        }
+    }
+
     public static void refresh() {
         // 保留壁纸 hangs the clock on the lyric page, and this is where the page comes and goes.
         Main.syncCoverHold(Main.screenOnCached());
@@ -1815,6 +1927,7 @@ public final class LockLyrics {
     // ------------------------------------------------------------------ internals
 
     private static void setLines(List<LyricLine> lines, String why) {
+        if (sView != null) sView.cancelBrowse();
         sBaseLines = lines == null ? Collections.<LyricLine>emptyList() : lines;
         int delta = offsetFor(sSource, sTitle);
         sLines = delta == 0 || sBaseLines.isEmpty()
