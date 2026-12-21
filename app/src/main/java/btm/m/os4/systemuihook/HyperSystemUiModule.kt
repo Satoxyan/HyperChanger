@@ -3130,11 +3130,12 @@ class HyperSystemUiModule : XposedModule() {
     }
 
     /**
-     * Every ClassLoader.loadClass guard rides one interception per arity.
+     * Every ClassLoader.loadClass guard rides one public interception.
      *
-     * Three independent guards used to stack three hook bridges on this method, and it is the
-     * hottest call in SystemUI. The SCREEN_OFF/AOD ANR dumps show those bridges compounded at
-     * every level of one nested AOD class lookup, so keep exactly one bridge and iterate here.
+     * Hooking the protected loadClass(String, boolean) as well re-entered this chain for
+     * every parent-delegation lookup. The SCREEN_OFF/AOD ANR dumps caught one class lookup
+     * nested five bridges deep while constructing InvocationTargetException, so only the
+     * public entry point is intercepted and all guards iterate here.
      */
     private fun addClassLoadGuard(guard: (Class<*>) -> Unit) {
         val install = synchronized(classLoadGuardLock) {
@@ -3148,36 +3149,26 @@ class HyperSystemUiModule : XposedModule() {
         }
         if (!install) return
         runCatching {
-            val oneArg = ClassLoader::class.java.getMethod("loadClass", String::class.java)
-            // ClassLoader.loadClass(String, boolean) is protected on Android. Looking it up with
-            // getMethod() throws, which leaves loads that resolve through it undiscovered.
-            val twoArg = ClassLoader::class.java.getDeclaredMethod(
-                "loadClass",
-                String::class.java,
-                Boolean::class.javaPrimitiveType,
-            ).apply { isAccessible = true }
-            listOf("hyperchanger:class-load" to oneArg, "hyperchanger:class-load-resolve" to twoArg)
-                .forEach { (id, method) ->
-                    hook(method)
-                        .setExceptionMode(ExceptionMode.PROTECTIVE)
-                        .setId(id)
-                        .intercept { chain ->
-                            val loadedClass = chain.proceed() as? Class<*> ?: return@intercept null
-                            val guards = classLoadGuards
-                            for (index in guards.indices) {
-                                // A failing observer must not fail the class load it rode in on.
-                                runCatching { guards[index](loadedClass) }.onFailure { error ->
-                                    btm.m.os4.systemuihook.HookModuleLogger.log(
-                                        this,
-                                        Log.DEBUG,
-                                        TAG,
-                                        "Class-load guard $index failed for ${loadedClass.name}",
-                                        error,
-                                    )
-                                }
-                            }
-                            loadedClass
+            val method = ClassLoader::class.java.getMethod("loadClass", String::class.java)
+            hook(method)
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("hyperchanger:class-load")
+                .intercept { chain ->
+                    val loadedClass = chain.proceed() as? Class<*> ?: return@intercept null
+                    val guards = classLoadGuards
+                    for (index in guards.indices) {
+                        // A failing observer must not fail the class load it rode in on.
+                        runCatching { guards[index](loadedClass) }.onFailure { error ->
+                            btm.m.os4.systemuihook.HookModuleLogger.log(
+                                this,
+                                Log.DEBUG,
+                                TAG,
+                                "Class-load guard $index failed for ${loadedClass.name}",
+                                error,
+                            )
                         }
+                    }
+                    loadedClass
                 }
         }.onFailure { error ->
             synchronized(classLoadGuardLock) { classLoadDispatchInstalled = false }
