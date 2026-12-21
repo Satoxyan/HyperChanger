@@ -45,6 +45,7 @@ final class ProbeReceiver extends ProbeGuard.Receiver {
         if (op == null) op = "info";
         // Standalone settings/debug operations must not change host-owned features.
         if (!java.util.Arrays.asList("query", "info", "tail", "lyricstate", "lyricsclear",
+                "lyriccache",
                 "mini", "immersive", "navmap", "wphello", "needart", "wpart", "blurshown",
                 "videoreloading", "videoreload").contains(op)) return;
         Xp.d(Main.TAG + "recv op=" + op + " extras=" + i.getExtras());
@@ -211,6 +212,10 @@ final class ProbeReceiver extends ProbeGuard.Receiver {
             if (LockLyrics.setOnline(i.getBooleanExtra("on", !LockLyrics.sOnline))) {
                 Xp.log(Main.TAG + "lyrics from the network: " + LockLyrics.sOnline);
                 ModuleState.saveState();
+            }
+        } else if ("lyricoffset".equals(op)) {
+            if (i.hasExtra("json")) {
+                LockLyrics.setOffsets(i.getStringExtra("json"));
             }
         } else if ("lyricsource".equals(op)) {
             // One list, two strings: the order the catalogues are asked in, and the ones the
@@ -508,6 +513,10 @@ final class ProbeReceiver extends ProbeGuard.Receiver {
             // Every op is acknowledged below; this tells the app it can rely on that,
             // where a build from before it could only be sent to and hoped for.
             out.putBoolean("acks", true);
+            setResultExtras(out);
+        } else if ("lyriccache".equals(op)) {
+            android.os.Bundle out = new android.os.Bundle();
+            out.putString("cached", LockLyrics.cacheJson());
             setResultExtras(out);
         } else {
             return false;

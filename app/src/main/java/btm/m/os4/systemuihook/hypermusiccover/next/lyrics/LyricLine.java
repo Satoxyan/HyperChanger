@@ -71,6 +71,27 @@ public final class LyricLine {
     }
 
     /**
+     * A copy with every timestamp moved by deltaMs. Used to apply a per-song lyric offset
+     * without touching the cached original.
+     */
+    LyricLine shifted(int deltaMs) {
+        if (deltaMs == 0) return this;
+        int newStart = Math.max(0, start + deltaMs);
+        int newEnd = Math.max(newStart, end + deltaMs);
+        LyricLine out = new LyricLine(text, translation, roma, newStart, newEnd, opposite,
+                shifted(sylStart, deltaMs), shifted(sylEnd, deltaMs), charEnd);
+        if (bg != null) out.bg = bg.shifted(deltaMs);
+        return out;
+    }
+
+    private static int[] shifted(int[] times, int deltaMs) {
+        if (times == null) return null;
+        int[] out = new int[times.length];
+        for (int i = 0; i < times.length; i++) out[i] = Math.max(0, times[i] + deltaMs);
+        return out;
+    }
+
+    /**
      * How far through the text the singing is at ms, in characters, fractional inside the
      * syllable being sung. 0 before the line, text.length() after it; a line-timed file is
      * all-or-nothing.

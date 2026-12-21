@@ -18,10 +18,16 @@ import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 /**
  * Lock screen lyrics: which song's lines are loaded, where the singing is, and whether the view
@@ -289,6 +295,13 @@ public final class LockLyrics {
      * track starts and the key cannot see the difference.
      */
     private static int sSource = LyricSource.SRC_NONE;
+    /** Track metadata shown for the current lines, used to find a per-song offset. */
+    private static String sTitle = "";
+    private static String sArtist = "";
+    /** Lines as the source gave them, before any offset; offsets are re-applied from here. */
+    private static List<LyricLine> sBaseLines = Collections.emptyList();
+    /** Per-song, per-provider offsets in ms, keyed provider|title in lower case. */
+    private static volatile Map<String, Integer> sOffsets = Collections.emptyMap();
     /**
      * What the wallpaper process was last told about the blur, and when that answer was made.
      * 0 = nothing decided yet, which is what makes the first one always go.
@@ -432,14 +445,18 @@ public final class LockLyrics {
      */
     public static boolean sSawSessionLyric;
 
-    /** Lines plus the route they came by - a cache hit has to answer both. */
+    /** Lines plus the route they came by - a cache hit has to answer both, and the song for offsets. */
     private static final class Cached {
         final List<LyricLine> lines;
         final int source;
+        final String title;
+        final String artist;
 
-        Cached(List<LyricLine> lines, int source) {
+        Cached(List<LyricLine> lines, int source, String title, String artist) {
             this.lines = lines;
             this.source = source;
+            this.title = title;
+            this.artist = artist;
         }
     }
 
@@ -973,6 +990,8 @@ public final class LockLyrics {
         // The previous song's route says nothing about this one, and leaving it set would let a
         // track that follows a session-lyric track skip the upgrade check entirely.
         sSource = LyricSource.SRC_NONE;
+        sTitle = titleFor(c);
+        sArtist = artistFor(c);
         // Set before the lines are emptied, so the blur is held across the lookup instead of
         // being dropped by the empty set and put back when the answer lands.
         //
@@ -988,6 +1007,8 @@ public final class LockLyrics {
         if (hit != null) {
             sLoading = false;
             sSource = hit.source;
+            sTitle = hit.title;
+            sArtist = hit.artist;
             setLines(hit.lines, "cached");
             return;
         }
@@ -1043,6 +1064,8 @@ public final class LockLyrics {
             if (hit != null) {
                 sLoading = false;
                 sSource = hit.source;
+                sTitle = hit.title;
+                sArtist = hit.artist;
                 setLines(hit.lines, "cached");
                 return;
             }
@@ -1185,6 +1208,8 @@ public final class LockLyrics {
     private static void settle(String want, List<LyricLine> lines, String why, int source) {
         sLoading = false;
         sSource = source;
+        if (sTitle.isEmpty()) sTitle = titleFor(sController);
+        if (sArtist.isEmpty()) sArtist = artistFor(sController);
         // What the LAST lookup found, not what any lookup ever found.
         //
         // It has to fall as well as rise. Written once and kept, it said "a provider
@@ -1208,7 +1233,7 @@ public final class LockLyrics {
             }
         }
         if (source == LyricSource.SRC_LYRIC_INFO) sSessionPkg = pkgOf(want);
-        if (!lines.isEmpty()) CACHE.put(want, new Cached(lines, source));
+        if (!lines.isEmpty()) CACHE.put(want, new Cached(lines, source, sTitle, sArtist));
         setLines(lines, why);
         // A payload that turned up while this was looking. See rereadIfNewPayload().
         rereadIfNewPayload(want, sController);
@@ -1547,6 +1572,9 @@ public final class LockLyrics {
         final int gen = ++sGen;
         sLoading = true;
         sKey = "demo:" + id;
+        sSource = LyricSource.SRC_NONE;
+        sTitle = "";
+        sArtist = "";
         sTrackChangedAt = SystemClock.uptimeMillis();
         sBlurVideoReloaded = false;
         scheduleBlurKick(BLUR_ENTER_DELAY_MS + 16L);
@@ -1787,7 +1815,10 @@ public final class LockLyrics {
     // ------------------------------------------------------------------ internals
 
     private static void setLines(List<LyricLine> lines, String why) {
-        sLines = lines == null ? Collections.<LyricLine>emptyList() : lines;
+        sBaseLines = lines == null ? Collections.<LyricLine>emptyList() : lines;
+        int delta = offsetFor(sSource, sTitle);
+        sLines = delta == 0 || sBaseLines.isEmpty()
+                ? sBaseLines : shifted(sBaseLines, delta);
         // Only a settled answer: the empty set a track change puts up while it looks is not one.
         if (!sLoading) sHadLyrics = !sLines.isEmpty();
         sVersion++;
@@ -1795,6 +1826,105 @@ public final class LockLyrics {
         Xp.log(TAG + sLines.size() + " lines: " + why);
         refresh();
         Main.refreshLyricButton();
+    }
+
+    // ------------------------------------------------------------------ lyric offsets
+
+    /** Receives the per-song, per-provider offsets from the app and re-times the current lines. */
+    public static void setOffsets(String json) {
+        sOffsets = parseOffsets(json);
+        if (!sBaseLines.isEmpty() && !sDemo) setLines(sBaseLines, "lyric offset");
+    }
+
+    /**
+     * The cached songs with the provider they came from, as JSON for the app's offset page.
+     * Never includes the lyric text itself.
+     */
+    public static String cacheJson() {
+        JSONArray out = new JSONArray();
+        synchronized (CACHE) {
+            // LinkedHashMap access order: most recently shown is last. Keep the latest five.
+            List<Cached> recent = new ArrayList<Cached>(CACHE.values());
+            int from = Math.max(0, recent.size() - 5);
+            for (int j = recent.size() - 1; j >= from; j--) {
+                Cached entry = recent.get(j);
+                if (entry.title == null || entry.title.isEmpty()) continue;
+                try {
+                    out.put(new JSONObject()
+                            .put("title", entry.title)
+                            .put("artist", entry.artist == null ? "" : entry.artist)
+                            .put("source", srcName(entry.source)));
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return out.toString();
+    }
+
+    private static Map<String, Integer> parseOffsets(String json) {
+        if (json == null || json.isEmpty()) return Collections.emptyMap();
+        try {
+            JSONObject o = new JSONObject(json);
+            Map<String, Integer> out = new HashMap<String, Integer>();
+            Iterator<String> keys = o.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                int bar = key.indexOf('|');
+                if (bar <= 0 || bar >= key.length() - 1) continue;
+                int ms = o.optInt(key, 0);
+                if (ms == 0) continue;
+                out.put(offsetKey(key.substring(0, bar), key.substring(bar + 1)), ms);
+            }
+            return out;
+        } catch (Throwable t) {
+            return Collections.emptyMap();
+        }
+    }
+
+    private static String offsetKey(String provider, String title) {
+        return (provider == null ? "" : provider.trim().toLowerCase(Locale.ROOT))
+                + "|" + (title == null ? "" : title.trim().toLowerCase(Locale.ROOT));
+    }
+
+    private static int offsetFor(int source, String title) {
+        String provider = srcName(source);
+        if (title == null || title.isEmpty() || "none".equals(provider)) return 0;
+        Integer ms = sOffsets.get(offsetKey(provider, title));
+        return ms == null ? 0 : ms.intValue();
+    }
+
+    private static List<LyricLine> shifted(List<LyricLine> lines, int deltaMs) {
+        List<LyricLine> out = new ArrayList<LyricLine>(lines.size());
+        for (LyricLine line : lines) out.add(line.shifted(deltaMs));
+        return out;
+    }
+
+    private static String titleFor(MediaController c) {
+        if (c == null) return "";
+        try {
+            android.media.MediaMetadata md = c.getMetadata();
+            if (md == null) return "";
+            String[] name = TrackName.searchName(c.getPackageName(), md);
+            String title = name != null ? name[0]
+                    : md.getString(android.media.MediaMetadata.METADATA_KEY_TITLE);
+            return title == null ? "" : title.trim();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private static String artistFor(MediaController c) {
+        if (c == null) return "";
+        try {
+            android.media.MediaMetadata md = c.getMetadata();
+            if (md == null) return "";
+            String[] name = TrackName.searchName(c.getPackageName(), md);
+            String artist = name != null ? name[1]
+                    : md.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST);
+            return artist == null ? "" : artist.trim();
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     /** The session's position is re-read now and then, not per frame: it is a binder call. */
