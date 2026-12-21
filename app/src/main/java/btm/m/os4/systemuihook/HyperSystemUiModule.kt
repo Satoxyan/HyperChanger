@@ -1045,6 +1045,16 @@ class HyperSystemUiModule : XposedModule() {
 
 
     override fun onPackageLoaded(param: PackageLoadedParam) {
+        when (param.packageName) {
+            SYSTEM_UI, SYSTEM_UI_PLUGIN, AOD -> {
+                HookModuleSafety.deferInstall(Runnable { installPackageHooks(param) })
+                return
+            }
+        }
+        installPackageHooks(param)
+    }
+
+    private fun installPackageHooks(param: PackageLoadedParam) {
         if (!HookModuleSafety.enter(this, param.packageName)) return
         if (!OsCompatibility.areHooksAllowed()) return
         runCatching {
@@ -6669,16 +6679,20 @@ class HyperSystemUiModule : XposedModule() {
                     runCatching {
                         val instance = chain.thisObject
                         if (pluginClass.getMethod("getPackageName").invoke(instance) == AOD) {
-                            pluginClass.getMethod("getPlugin").invoke(instance)?.javaClass?.classLoader?.let {
-                                lockscreenHooks.installShortcutGestureHooks(it, preferences)
-                                // Some HyperOS builds host the lockscreen editor inside
-                                // SystemUI's AOD plugin, bypassing the standalone AOD
-                                // package callback. Install the full glass chain in the
-                                // plugin's actual ClassLoader as the reference does.
-                                installClockMaterialLimitHook(it, preferences)
-                                installClockMaterialCapabilityHook(it, preferences)
-                                installAodClockMaterialLimitHook(it, preferences)
-                                installVideoWallpaperGlassSupportHook(it, preferences)
+                            pluginClass.getMethod("getPlugin").invoke(instance)?.javaClass?.classLoader?.let { pluginLoader ->
+                                HookModuleSafety.deferInstall(Runnable {
+                                    runCatching {
+                                        lockscreenHooks.installShortcutGestureHooks(pluginLoader, preferences)
+                                        // Some HyperOS builds host the lockscreen editor inside
+                                        // SystemUI's AOD plugin, bypassing the standalone AOD
+                                        // package callback. Install the full glass chain in the
+                                        // plugin's actual ClassLoader as the reference does.
+                                        installClockMaterialLimitHook(pluginLoader, preferences)
+                                        installClockMaterialCapabilityHook(pluginLoader, preferences)
+                                        installAodClockMaterialLimitHook(pluginLoader, preferences)
+                                        installVideoWallpaperGlassSupportHook(pluginLoader, preferences)
+                                    }.onFailure { btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not bind AOD shortcut plugin", it) }
+                                })
                             }
                         }
                     }.onFailure { btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not bind AOD shortcut plugin", it) }
@@ -8240,21 +8254,55 @@ class HyperSystemUiModule : XposedModule() {
 
     private fun findFodNotificationPositionFlows(classLoader: ClassLoader): List<Class<*>> {
         val result = LinkedHashSet<Class<*>>()
-        // Kotlin emits this combine Flow as a top-level synthetic class.  It is not reported by
-        // Class.getDeclaredClasses(), and the lambda ordinal changes whenever Xiaomi edits the
-        // controller.  Locate the stable Flow shape instead of depending on the ordinal or its
-        // nested SuspendLambda implementation.
-        for (ordinal in FOD_NOTIFICATION_POSITION_FLOW_ORDINAL_RANGE) {
-            val className = "$FOD_NOTIFICATION_POSITION_FLOW_PREFIX$ordinal$FOD_NOTIFICATION_POSITION_FLOW_SUFFIX"
-            runCatching { classLoader.loadClass(className) }
-                .getOrNull()
-                ?.takeIf { type ->
-                    type.declaredFields.any { it.name == "\u0024flows\u0024inlined" } &&
-                        type.declaredMethods.any { method ->
-                            method.name == "collect" && method.parameterCount == 2
-                        }
+        // Ask the class loader's dex tables first. The old ordinal scan loaded up to 97
+        // nonexistent classes through the hooked ClassLoader.loadClass on the main thread.
+        val candidates = LinkedHashSet<String>()
+        runCatching {
+            val pathList = Class.forName("dalvik.system.BaseDexClassLoader")
+                .getDeclaredField("pathList").apply { isAccessible = true }.get(classLoader)
+                ?: return@runCatching
+            val elements = pathList.javaClass.getDeclaredField("dexElements")
+                .apply { isAccessible = true }.get(pathList) as? Array<*> ?: return@runCatching
+            elements.forEach { element ->
+                runCatching {
+                    val dex = element?.javaClass?.getDeclaredField("dexFile")
+                        ?.apply { isAccessible = true }?.get(element) ?: return@runCatching
+                    val entries = dex.javaClass.getMethod("entries").invoke(dex)
+                        as? java.util.Enumeration<*> ?: return@runCatching
+                    while (entries.hasMoreElements()) {
+                        val raw = entries.nextElement() as? String ?: continue
+                        val dotted = if (raw.startsWith("L") && raw.endsWith(";")) {
+                            raw.substring(1, raw.length - 1).replace('/', '.')
+                        } else raw.replace('/', '.')
+                        if (dotted.startsWith(FOD_NOTIFICATION_POSITION_FLOW_PREFIX) &&
+                            dotted.endsWith(FOD_NOTIFICATION_POSITION_FLOW_SUFFIX)
+                        ) candidates += dotted
+                    }
                 }
-                ?.let(result::add)
+            }
+        }
+        fun matches(type: Class<*>): Boolean =
+            type.declaredFields.any { it.name == "\u0024flows\u0024inlined" } &&
+                type.declaredMethods.any { method ->
+                    method.name == "collect" && method.parameterCount == 2
+                }
+        candidates.forEach { className ->
+            runCatching { classLoader.loadClass(className) }
+                .getOrNull()?.takeIf(::matches)?.let(result::add)
+        }
+        // Fallback for loaders whose private dex fields are unavailable or renamed.
+        if (result.isEmpty()) {
+            // Kotlin emits this combine Flow as a top-level synthetic class.  It is not reported by
+            // Class.getDeclaredClasses(), and the lambda ordinal changes whenever Xiaomi edits the
+            // controller.  Locate the stable Flow shape instead of depending on the ordinal or its
+            // nested SuspendLambda implementation.
+            for (ordinal in FOD_NOTIFICATION_POSITION_FLOW_ORDINAL_RANGE) {
+                val className = "$FOD_NOTIFICATION_POSITION_FLOW_PREFIX$ordinal$FOD_NOTIFICATION_POSITION_FLOW_SUFFIX"
+                runCatching { classLoader.loadClass(className) }
+                    .getOrNull()
+                    ?.takeIf(::matches)
+                    ?.let(result::add)
+            }
         }
         return result.toList()
     }

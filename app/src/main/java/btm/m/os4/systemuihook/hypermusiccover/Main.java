@@ -731,8 +731,14 @@ public class Main extends XposedModule {
 
     @Override
     public void onModuleLoaded(ModuleLoadedParam param) {
-        btm.m.os4.systemuihook.HookModuleLogger.attach(this, getRemotePreferences("hyper_system_ui_hook"));
-        Xp.attach(this);
+        btm.m.os4.systemuihook.HookModuleSafety.deferInstall(new Runnable() {
+            @Override
+            public void run() {
+                btm.m.os4.systemuihook.HookModuleLogger.attach(Main.this,
+                        Main.this.getRemotePreferences("hyper_system_ui_hook"));
+                Xp.attach(Main.this);
+            }
+        });
     }
 
     /**
@@ -743,6 +749,19 @@ public class Main extends XposedModule {
      */
     @Override
     public void onPackageLoaded(PackageLoadedParam param) {
+        if ("com.android.systemui".equals(param.getPackageName())) {
+            btm.m.os4.systemuihook.HookModuleSafety.deferInstall(new Runnable() {
+                @Override
+                public void run() {
+                    installSystemUiHooks(param);
+                }
+            });
+            return;
+        }
+        installSystemUiHooks(param);
+    }
+
+    private void installSystemUiHooks(PackageLoadedParam param) {
         if (!btm.m.os4.systemuihook.HookModuleSafety.enter(this, param.getPackageName())) return;
         if (!"com.android.systemui".equals(param.getPackageName())) return;
         if (!btm.m.os4.systemuihook.ModuleSafetyRuntime.allows(btm.m.os4.systemuihook.SafetySection.LOCKSCREEN) ||

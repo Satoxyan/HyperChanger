@@ -16,6 +16,9 @@ object ModuleLogger {
     private val writer = ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS,
         ArrayBlockingQueue(256), { r -> Thread(r, "hc-log-writer").apply { isDaemon = true } },
         ThreadPoolExecutor.DiscardPolicy())
+    private val frameworkWriter = ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS,
+        ArrayBlockingQueue(1024), { r -> Thread(r, "hc-log-framework").apply { isDaemon = true } },
+        ThreadPoolExecutor.DiscardPolicy())
 
     internal fun attach(prefs: SharedPreferences, sink: (Int, String, String, Throwable?) -> Unit) {
         framework = sink
@@ -43,8 +46,12 @@ object ModuleLogger {
             val label = if (tag == "CRASH" || priority == Log.ASSERT) "CRASH" else tag
             val text = "[HyperChanger][$label] $message"
             val sink = framework
-            if (sink != null) sink(priority, "HyperChanger", text, error)
-            else Log.println(priority, "HyperChanger", text + (error?.let { "\n" + Log.getStackTraceString(it) } ?: ""))
+            if (sink != null) {
+                // LSPosed's api.log crosses into the module daemon; never block a hook thread on it.
+                frameworkWriter.execute { runCatching { sink(priority, "HyperChanger", text, error) } }
+            } else {
+                Log.println(priority, "HyperChanger", text + (error?.let { "\n" + Log.getStackTraceString(it) } ?: ""))
+            }
             appContext?.let { context -> writer.execute {
                 runCatching { ModuleLogRepository(context).recordApp(priority, label, message, error) }
             } }
