@@ -11,19 +11,13 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 /**
- * The by-name catalogues, in the order HyperLyrics Enhanced asks them, and the one answer taken.
+ * The by-name catalogues in the user's order, asked together, and the one answer taken.
  *
- * Its order is by player: a NetEase player's song is looked for on NetEase first and a QQ
- * Music player's on QQ first, because a player's own catalogue is the one whose entry is that
- * recording; everything else starts with QQ, the bigger catalogue, then NetEase. HyperLyrics
- * Enhanced stops there. This goes on to Kuwo, KuGou and LrcLib, one after another, for a song
- * neither of the two had - with KuGou and Kuwo moved to the front for their own players.
- *
- * The first two are asked together and the earlier one in the order is preferred - an answer
- * from the second waits for the first to finish, so the choice is the order's and not the
- * network's - which costs one catalogue's latency rather than two. The rest are asked one at a
- * time: this is the path for a song the first two could not place, and it should not spend
- * five requests on every one that could.
+ * Every enabled catalogue is asked at once and its answer is parsed before choosing. What the
+ * renderer can draw beats the settings order: duet word timings, then word timings, then line
+ * timings; inside a tier the earlier catalogue in the list wins. A top-tier answer may settle
+ * early once every catalogue ahead of it has finished, so the order still decides between two
+ * top-tier answers.
  */
 public final class OnlineLyrics {
 
@@ -169,32 +163,80 @@ public final class OnlineLyrics {
             Src.LRCRED, Src.YOULYPLUS, Src.UNISON, Src.PAXSENIX, Src.BETTERLYRIC,
             Src.KUWO, Src.KUGOU, Src.LRCLIB);
 
-    /** The whole lookup's budget, the same as the race it runs in. */
-    private static final long BUDGET_MS = 8000L;
+    /** How long the whole provider race waits for answers. */
+    static final long BUDGET_MS = 12000L;
+
+    /** A chosen catalogue answer with its parsed rows and capability tier. */
+    static final class Pick {
+        final Found found;
+        final List<LyricLine> lines;
+        final int rank;
+
+        Pick(Found found, List<LyricLine> lines, int rank) {
+            this.found = found;
+            this.lines = lines;
+            this.rank = rank;
+        }
+
+        String kind() {
+            if (rank == LyricPick.DUET_WORD) return "word-timed duet";
+            if (rank == LyricPick.WORD) return "word-timed";
+            return "line-timed";
+        }
+    }
+
+    private static final class Candidate {
+        final Found found;
+        final List<LyricLine> lines;
+        final int rank;
+
+        Candidate(Found found, List<LyricLine> lines, int rank) {
+            this.found = found;
+            this.lines = lines;
+            this.rank = rank;
+        }
+    }
 
     /**
-     * How long a line-timed answer waits for another catalogue to bring word timings.
+     * Ask every enabled catalogue at once and keep the best answer.
      *
-     * The list is the user's order, so the earlier catalogue still decides - unless its lyric
-     * marks lines only and the other one is still out, in which case a few seconds of the budget
-     * are spent on the chance of a karaoke sweep. Past that the line-timed lyric is shown: one
-     * that arrives late is worse than one without a sweep.
+     * The caller is a lookup thread. A top-tier answer returns as soon as every earlier
+     * catalogue has finished; otherwise all answers are waited for up to the budget.
      */
-    private static final long WORD_WAIT_MS = 3000L;
-
-    /** The first two in the order, together. Null when neither placed the song. */
-    static Found first(final String pkg, final NcmLyrics.Query q) {
+    static Pick best(final String pkg, final NcmLyrics.Query q) {
         final List<Src> order = order(pkg);
-        final Found[] got = new Found[2];
-        final int asking = Math.min(2, order.size());
+        final int n = order.size();
+        if (n == 0) return null;
+        final Candidate[] got = new Candidate[n];
+        final int[] ranks = new int[n];
+        final boolean[] finished = new boolean[n];
         final BlockingQueue<Integer> done = new LinkedBlockingQueue<>();
-        for (int i = 0; i < asking; i++) {
+        for (int i = 0; i < n; i++) {
             final int slot = i;
             Gen.thread("MCLyric" + order.get(i), new Runnable() {
                 @Override
                 public void run() {
                     try {
-                        got[slot] = ask(order.get(slot), q);
+                        Found f = ask(order.get(slot), q);
+                        if (f != null) {
+                            List<LyricLine> lines;
+                            try {
+                                lines = LyricParse.parse(f.body, f.translation, f.roma);
+                            } catch (Throwable t) {
+                                Xp.w("[MCLyric] " + order.get(slot) + " parse failed: " + t);
+                                lines = java.util.Collections.emptyList();
+                            }
+                            boolean words = false;
+                            boolean duet = false;
+                            for (LyricLine line : lines) {
+                                if (line.hasWords()) words = true;
+                                if (line.opposite) duet = true;
+                                if (words && duet) break;
+                            }
+                            int rank = LyricPick.rank(lines.size(), words, duet);
+                            got[slot] = new Candidate(f, lines, rank);
+                            ranks[slot] = rank;
+                        }
                     } finally {
                         done.offer(slot);
                     }
@@ -202,98 +244,13 @@ public final class OnlineLyrics {
             }, () -> done.offer(slot));
         }
         long deadline = android.os.SystemClock.uptimeMillis() + BUDGET_MS;
-        boolean[] finished = new boolean[2];
-        boolean narrowed = false;
-        int answered = 0;
-        while (answered < asking) {
-            long left = deadline - android.os.SystemClock.uptimeMillis();
-            if (left <= 0) break;
-            Integer slot;
-            try {
-                slot = done.poll(left, TimeUnit.MILLISECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-            if (slot == null) break;
-            finished[slot] = true;
-            answered++;
-            // The first in the order decides as soon as it answers with word timings.
-            if (finished[0] && got[0] != null && got[0].words) return got[0];
-            if (finished[0] && finished[1]) break;
-            // A line-timed first answer holds the turn open only briefly, in case the other
-            // catalogue has this same song with a sweep.
-            if (!narrowed && finished[0] && got[0] != null) {
-                narrowed = true;
-                deadline = Math.min(deadline,
-                        android.os.SystemClock.uptimeMillis() + WORD_WAIT_MS);
-            }
-        }
-        // Out of time for the first, or both done: word timings win over the order, and between
-        // like answers the earlier catalogue does.
-        return better(got[0], got[1]);
-    }
-
-    /** Word timings win over the order; between like answers, the earlier catalogue. */
-    private static Found better(Found a, Found b) {
-        if (a != null && a.words) return a;
-        if (b != null && b.words) return b;
-        return a != null ? a : b;
-    }
-
-    /** The tail's own budget. Every catalogue there is asked at once now, so this is the wait. */
-    private static final long TAIL_BUDGET_MS = 20000L;
-
-    /**
-     * How long the tail is given to beat a line-timed answer with word timings before that
-     * answer is the one shown. The first stage already spent up to three seconds on the same
-     * question, and the whole lookup has eight.
-     */
-    private static final long WORD_UPGRADE_MS = 3000L;
-
-    /** The rest of the order, all at once. Null when none of them had it. */
-    static Found rest(String pkg, NcmLyrics.Query q) {
-        return tail(pkg, q, TAIL_BUDGET_MS, false);
-    }
-
-    /** The rest of the order, asked only for word timings: null when none of them has any. */
-    static Found words(String pkg, NcmLyrics.Query q) {
-        return tail(pkg, q, WORD_UPGRADE_MS, true);
-    }
-
-    /**
-     * Everything after the first two, in parallel, and the best answer among them.
-     *
-     * The tail used to be asked one catalogue at a time and stopped at the first answer, which
-     * meant a line-timed catalogue placed ahead of a word-timed one ended the search before the
-     * word-timed one was even asked: with lrc.red's line-timed "Menit Tambahan" first in the
-     * user's order, Musixmatch's richsync never ran. Asked together, a word-timed answer is
-     * taken as soon as every catalogue ahead of it has answered - so the order still decides
-     * between two word-timed answers - and a line-timed one is only the fallback.
-     */
-    private static Found tail(String pkg, NcmLyrics.Query q, long budgetMs, boolean wordsOnly) {
-        final List<Src> order = order(pkg);
-        final int from = 2;
-        if (order.size() <= from) return null;
-        final Found[] got = new Found[order.size()];
-        final boolean[] finished = new boolean[order.size()];
-        final BlockingQueue<Integer> done = new LinkedBlockingQueue<>();
-        for (int i = from; i < order.size(); i++) {
-            final int slot = i;
-            Gen.thread("MCLyric" + order.get(i), new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        got[slot] = ask(order.get(slot), q);
-                    } finally {
-                        done.offer(slot);
-                    }
-                }
-            }, () -> done.offer(slot));
-        }
-        long deadline = android.os.SystemClock.uptimeMillis() + budgetMs;
-        int pending = order.size() - from;
+        int pending = n;
         while (pending > 0) {
+            int ready = LyricPick.settled(ranks, finished);
+            if (ready >= 0) {
+                Candidate c = got[ready];
+                return new Pick(c.found, c.lines, c.rank);
+            }
             long left = deadline - android.os.SystemClock.uptimeMillis();
             if (left <= 0) break;
             Integer slot;
@@ -304,43 +261,22 @@ public final class OnlineLyrics {
                 break;
             }
             if (slot == null) break;
-            pending--;
             finished[slot] = true;
-            Found ready = settled(got, finished, from, pending == 0, wordsOnly);
-            if (ready != null) return ready;
+            pending--;
         }
-        return last(got, from, wordsOnly);
-    }
-
-    /**
-     * The answer the order has settled on, or null while a better-placed one may still arrive.
-     *
-     * A word-timed answer is only final once every catalogue ahead of it has spoken, which is
-     * what keeps the list the user arranged in charge when two of them have word timings.
-     */
-    private static Found settled(Found[] got, boolean[] finished, int from,
-                                 boolean allDone, boolean wordsOnly) {
-        Found line = null;
-        for (int i = from; i < got.length; i++) {
-            if (!finished[i]) break;
-            Found f = got[i];
-            if (f == null) continue;
-            if (f.words) return f;
-            if (line == null) line = f;
+        int best = LyricPick.best(ranks);
+        if (best >= 0) {
+            Candidate c = got[best];
+            return new Pick(c.found, c.lines, c.rank);
         }
-        return allDone && !wordsOnly ? line : null;
-    }
-
-    /** At the deadline: the best word-timed answer anywhere, else the earliest line-timed one. */
-    private static Found last(Found[] got, int from, boolean wordsOnly) {
-        Found line = null;
-        for (int i = from; i < got.length; i++) {
-            Found f = got[i];
-            if (f == null) continue;
-            if (f.words) return f;
-            if (line == null) line = f;
+        // Every answer parsed to nothing: return the earliest one so its shape reaches the log.
+        for (int i = 0; i < n; i++) {
+            if (got[i] != null) {
+                Candidate c = got[i];
+                return new Pick(c.found, c.lines, c.rank);
+            }
         }
-        return wordsOnly ? null : line;
+        return null;
     }
 
     /** Where a catalogue's answer is said to be from, as LyricSource numbers its sources. */

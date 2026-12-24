@@ -84,6 +84,7 @@ final class LyricMatch {
     /** What the session says, cleaned once for every candidate it is compared with. */
     static final class Wanted {
         final String title;
+        final String titleWords;
         final List<String> artists;
         final String album;
         final long durationMs;
@@ -93,15 +94,16 @@ final class LyricMatch {
 
         Wanted(NcmLyrics.Query q) {
             title = clean(q.title);
+            titleWords = titleWords(q.title);
             artists = new ArrayList<>();
             int n = 0;
             for (String a : splitArtists(q.artist)) {
                 if (!clean(a).isEmpty()) n++;
-                artists.add(clean(a));
+                artists.add(titleWords(a));
                 // Either of QQ's two names for a singer is them: NetEase credits あいみょん,
                 // QQ 爱缪 (TrackName.aliased).
                 String[] alias = TrackName.aliased(a);
-                if (alias != null) artists.add(clean(alias[1]));
+                if (alias != null) artists.add(titleWords(alias[1]));
             }
             credits = n;
             album = normalizeAlbum(q.album);
@@ -136,9 +138,10 @@ final class LyricMatch {
         if (w.durationMs > 0 && c.durationMs > 0) score += durationScore(w.durationMs, c.durationMs);
         String t = clean(c.title);
         // Both sides non-empty: a result whose title was all brackets cleans to "", and every
-        // title contains "".
-        if (!w.title.isEmpty() && !t.isEmpty()
-                && (w.title.equals(t) || t.contains(w.title) || w.title.contains(t))) {
+        // title contains "". A variant matches whole words, never one title inside another:
+        // "i" is not a match for "Alright".
+        if ((!w.title.isEmpty() && !t.isEmpty() && w.title.equals(t))
+                || nameMatches(w.titleWords, c.title)) {
             score += 50;
         }
         if (hasCommonArtist(w.artists, cleanedArtists(c.artist))) score += 30;
@@ -172,7 +175,7 @@ final class LyricMatch {
 
     private static List<String> cleanedArtists(String artist) {
         List<String> out = new ArrayList<>();
-        for (String a : splitArtists(artist)) out.add(clean(a));
+        for (String a : splitArtists(artist)) out.add(titleWords(a));
         return out;
     }
 
@@ -181,7 +184,7 @@ final class LyricMatch {
             if (l.isEmpty()) continue;
             for (String r : remote) {
                 if (r.isEmpty()) continue;
-                if (l.equals(r) || r.contains(l) || l.contains(r)) return true;
+                if (nameMatches(l, r)) return true;
             }
         }
         return false;
@@ -201,6 +204,26 @@ final class LyricMatch {
         if (input == null) return "";
         String s = BRACKETS.matcher(input).replaceAll("").trim().toLowerCase(Locale.ROOT);
         return SPACE.matcher(NcmLyrics.folded(s)).replaceAll("");
+    }
+
+    /** Brackets out, punctuation as gaps, words kept apart for title boundaries. */
+    static String titleWords(String input) {
+        if (input == null) return "";
+        String s = BRACKETS.matcher(input).replaceAll(" ").trim().toLowerCase(Locale.ROOT);
+        s = NcmLyrics.folded(s).replaceAll("[^\\p{L}\\p{N}]+", " ");
+        return SPACE.matcher(s).replaceAll(" ").trim();
+    }
+
+    /** Names agree as a whole or as whole words, never as letters inside a longer name. */
+    static boolean nameMatches(String wanted, String found) {
+        String a = titleWords(wanted);
+        String b = titleWords(found);
+        if (a.isEmpty() || b.isEmpty()) return false;
+        if (a.equals(b)) return true;
+        String ca = clean(wanted), cb = clean(found);
+        if (!ca.isEmpty() && ca.equals(cb)) return true;
+        return (" " + a + " ").contains(" " + b + " ")
+                || (" " + b + " ").contains(" " + a + " ");
     }
 
     /** The album the same way, but word boundaries kept until the scoring strips suffixes. */

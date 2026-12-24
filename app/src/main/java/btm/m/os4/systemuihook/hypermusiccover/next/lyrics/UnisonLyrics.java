@@ -101,9 +101,14 @@ final class UnisonLyrics {
             org.json.JSONArray rows = data.optJSONArray("data");
             for (int i = 0; rows != null && i < rows.length(); i++) {
                 org.json.JSONObject row = rows.optJSONObject(i);
-                if (row != null) {
-                    entries.add(row);
+                if (row == null) {
+                    continue;
                 }
+                String listedTitle = NcmLyrics.str(row, "song");
+                if (listedTitle != null && !LyricCheck.titleMatches(q.title, listedTitle)) {
+                    continue;
+                }
+                entries.add(row);
             }
         } catch (Throwable t) {
             return null;
@@ -152,11 +157,12 @@ final class UnisonLyrics {
         String t = clean(entryTitle).toLowerCase(java.util.Locale.ROOT);
         if (!t.isEmpty() && t.equals(title)) {
             score += 100;
-        } else if (!t.isEmpty() && !title.isEmpty() && (t.contains(title) || title.contains(t))) {
+        } else if (!t.isEmpty() && !title.isEmpty()
+                && LyricCheck.titleMatches(q.title, entryTitle)) {
             score += 50;
         }
         String a = clean(entryArtist).toLowerCase(java.util.Locale.ROOT);
-        if (!a.isEmpty() && !artist.isEmpty() && (a.contains(artist) || artist.contains(a))) {
+        if (!a.isEmpty() && !artist.isEmpty() && LyricMatch.nameMatches(entryArtist, q.artist)) {
             score += 50;
         }
         double duration = entry.optDouble("duration", Double.NaN);

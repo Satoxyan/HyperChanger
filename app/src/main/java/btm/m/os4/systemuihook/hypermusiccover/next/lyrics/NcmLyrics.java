@@ -854,7 +854,7 @@ public final class NcmLyrics {
         if (wanted.equals(got)) {
             return 4;
         }
-        return wanted.contains(got) || got.contains(wanted) ? 2 : 0;
+        return LyricMatch.nameMatches(wanted, got) ? 2 : 0;
     }
 
     /**
@@ -888,7 +888,7 @@ public final class NcmLyrics {
                 continue;
             }
             String got = norm(str(a, "name"));
-            if (!got.isEmpty() && (got.contains(want) || want.contains(got))) {
+            if (!got.isEmpty() && LyricMatch.nameMatches(got, want)) {
                 return true;
             }
         }

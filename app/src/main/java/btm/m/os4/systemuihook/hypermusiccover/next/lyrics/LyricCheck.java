@@ -117,13 +117,12 @@ final class LyricCheck {
     }
 
     /** Titles agree once case, accents, punctuation and bracketed versions are gone. */
-    private static boolean titleMatches(String wanted, String found) {
-        String a = LyricMatch.clean(wanted);
-        String b = LyricMatch.clean(found);
-        if (a.isEmpty() || b.isEmpty()) {
+    static boolean titleMatches(String wanted, String found) {
+        if (LyricMatch.titleWords(wanted).isEmpty() || LyricMatch.titleWords(found).isEmpty()) {
             return true;
         }
-        return a.equals(b) || a.contains(b) || b.contains(a);
+        // Word boundaries, not letters: "i" is not contained in "Alright".
+        return LyricMatch.nameMatches(wanted, found);
     }
 
     /** A credited name in common, the way the search matchers ask it. */
@@ -132,16 +131,11 @@ final class LyricCheck {
             return false;
         }
         for (String a : LyricMatch.splitArtists(wanted)) {
-            String mine = LyricMatch.clean(a);
-            if (mine.isEmpty()) {
+            if (LyricMatch.titleWords(a).isEmpty()) {
                 continue;
             }
             for (String b : LyricMatch.splitArtists(found)) {
-                String theirs = LyricMatch.clean(b);
-                if (theirs.isEmpty()) {
-                    continue;
-                }
-                if (theirs.contains(mine) || mine.contains(theirs)) {
+                if (LyricMatch.nameMatches(a, b)) {
                     return true;
                 }
             }

@@ -291,7 +291,7 @@ public final class TrackName {
         if (x.isEmpty() || y.isEmpty()) {
             return false;
         }
-        return exact ? x.equals(y) : x.contains(y) || y.contains(x);
+        return exact ? x.equals(y) : LyricMatch.nameMatches(x, y);
     }
 
     /**

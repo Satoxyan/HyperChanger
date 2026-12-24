@@ -339,7 +339,7 @@ object LyriconSource {
         val a = theirs?.trim()?.lowercase().orEmpty()
         val b = ours?.trim()?.lowercase().orEmpty()
         if (a.isEmpty() || b.isEmpty()) return true
-        return a.contains(b) || b.contains(a)
+        return LyricMatch.nameMatches(a, b)
     }
 
     /**
