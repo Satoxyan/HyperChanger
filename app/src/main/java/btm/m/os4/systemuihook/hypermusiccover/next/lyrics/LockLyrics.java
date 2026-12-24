@@ -494,20 +494,15 @@ public final class LockLyrics {
      * a track without (a Douyin or Bilibili video, a song no source has) keeps the cover. It was
      * the page whenever the switch was on, and in card mode that hid the square over nothing.
      *
-     * Through a lookup the last answer stands, the same hold the cover's blur has: a song with
-     * lyrics followed by one still being looked up keeps the lyric page rather than flashing the
-     * cover up for the length of the lookup, and a song without keeps the cover.
+     * Through a lookup the lines are empty, so the lyric page steps back to the cover until the
+     * answer lands rather than sitting blank of lyrics; a track without keeps the cover.
      *
      * The cache counts as well as the lines on screen: a two-finger tap that hides the lyrics
      * drops the lines, and the song still has them to bring back.
      */
     public static boolean hasLyrics() {
-        return sDemo || !sLines.isEmpty() || CACHE.containsKey(sKey)
-                || (sLoading && sHadLyrics);
+        return sDemo || !sLines.isEmpty() || CACHE.containsKey(sKey);
     }
-
-    /** Whether the last settled answer - not one still loading - had lines. See hasLyrics(). */
-    private static boolean sHadLyrics;
 
     /** Whether the view belongs in the keyguard right now. */
     public static boolean wantsAttached() {
@@ -994,17 +989,14 @@ public final class LockLyrics {
         sSource = LyricSource.SRC_NONE;
         sTitle = titleFor(c);
         sArtist = artistFor(c);
-        // Set before the lines are emptied, so the blur is held across the lookup instead of
-        // being dropped by the empty set and put back when the answer lands.
-        //
-        // A cached answer counts as a lookup too, short as it is. Excluding it meant the empty
-        // set below sent the blur off and the cache hit one line later sent it straight back on
-        // - two messages, in the middle of the track change's crossfade, which is exactly when
-        // the wallpaper process holds a switch back to wait for the fade. Those two could then
-        // land in the wrong order and leave the cover sharp.
-        sLoading = dataEnabled() && !key.isEmpty();
-        setLines(Collections.<LyricLine>emptyList(), "track changed");
-        if (!dataEnabled() || key.isEmpty()) return;
+        if (!dataEnabled() || key.isEmpty()) {
+            sLoading = false;
+            setLines(Collections.<LyricLine>emptyList(), "track changed");
+            return;
+        }
+        // A cached answer goes straight up, without showing the cover for a frame on the way:
+        // emptying first sent the blur off and straight back on in the middle of the track
+        // change's crossfade, exactly when the wallpaper process holds a switch back.
         Cached hit = CACHE.get(key);
         if (hit != null) {
             sLoading = false;
@@ -1014,6 +1006,10 @@ public final class LockLyrics {
             setLines(hit.lines, "cached");
             return;
         }
+        // The empty set below drops the blur and takes the lyric page down to the cover until
+        // the answer lands.
+        sLoading = true;
+        setLines(Collections.<LyricLine>emptyList(), "track changed");
         // What the lookup about to start will read the session as, so a payload that turns up
         // after it - the provider module's real one - can be told apart from this one.
         sInfoSeen = LyricSource.infoFor(c);
@@ -1250,8 +1246,8 @@ public final class LockLyrics {
      * and then replaced by the session's copy: other lines, other breaks, word timings where
      * there were none, which reads as the lyrics jumping. So when this player's last song came
      * from its session, an answer from anywhere else is held until the session's arrives, or
-     * until SESSION_WAIT_MS after the track change, whichever is first. The page is held the way
-     * any lookup holds it (sLoading), so there is no cover in between.
+     * until SESSION_WAIT_MS after the track change, whichever is first. The lookup stays loading
+     * (sLoading) meanwhile, so the lyric page stays on the cover until the held answer goes up.
      *
      * A wait that runs out says the player stopped publishing - a song Apple has no lyric for,
      * the hook broken by an update - and the next song does not wait, until a session answer is
@@ -1882,8 +1878,8 @@ public final class LockLyrics {
     /**
      * Frosts the cover while there are lyrics on it, so they read over any artwork.
      *
-     * Held through a track change's lookup rather than dropped and re-applied, which would pulse
-     * the cover sharp and back on every song. Nothing is sent while cover mode is off: leaving
+     * Off while a track is looked up: the lyric page steps back to the cover, sharp, until lines
+     * arrive and the blur comes back with them. Nothing is sent while cover mode is off: leaving
      * it fades the cover out whole, and the wallpaper process clears the blur with it. The
      * decision itself is written down either way, because a cover push carries it.
      */
@@ -1898,7 +1894,7 @@ public final class LockLyrics {
             return;
         }
         boolean on = wanted();
-        boolean want = on && (!sLines.isEmpty() || (sLoading && blurWanted()));
+        boolean want = on && !sLines.isEmpty();
         long cur = sBlurSent;
         boolean wasOn = (cur & 1L) != 0L;
         if (!again && cur != 0L && wasOn == want) return;
@@ -1932,8 +1928,6 @@ public final class LockLyrics {
         int delta = offsetFor(sSource, sTitle);
         sLines = delta == 0 || sBaseLines.isEmpty()
                 ? sBaseLines : shifted(sBaseLines, delta);
-        // Only a settled answer: the empty set a track change puts up while it looks is not one.
-        if (!sLoading) sHadLyrics = !sLines.isEmpty();
         sVersion++;
         sWhy = why;
         Xp.log(TAG + sLines.size() + " lines: " + why);
