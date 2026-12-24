@@ -956,7 +956,7 @@ final class LyricView extends View {
         int lo = Math.max(0, singing.first - 6), hi = Math.min(n - 1, focus + 12);
         for (int i = 0; i < n; i++) {
             boolean visibleTail = rowOnScreen(i);
-            if ((i < lo || i > hi) && !visibleTail) {
+            if (!browsing && (i < lo || i > hi) && !visibleTail) {
                 if (scroll[i] != target || emph[i] != 0f || blur[i] != 0f) {
                     scroll[i] = aim[i] = nextAim[i] = target;
                     vel[i] = 0f;
