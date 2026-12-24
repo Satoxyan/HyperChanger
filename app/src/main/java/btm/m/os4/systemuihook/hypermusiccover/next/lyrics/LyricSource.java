@@ -222,7 +222,7 @@ public final class LyricSource {
         }
         String a = theirs.trim().toLowerCase();
         String b = ours.trim().toLowerCase();
-        if (a.isEmpty() || b.isEmpty() || a.contains(b) || b.contains(a)) {
+        if (a.isEmpty() || b.isEmpty() || LyricMatch.nameMatches(theirs, ours)) {
             return info;
         }
         if (TrackName.songIn(a, metaOf(c, MediaMetadata.METADATA_KEY_ARTIST))
@@ -245,7 +245,7 @@ public final class LyricSource {
             return false;
         }
         String s = other.trim().toLowerCase();
-        return !s.isEmpty() && (name.contains(s) || s.contains(name));
+        return !s.isEmpty() && LyricMatch.nameMatches(name, s);
     }
 
     /** Which song the payload says it is for, or null when it does not say. */
@@ -957,15 +957,6 @@ public final class LyricSource {
                 // A catalogue that places the song and answers that it is instrumental has
                 // answered: the song has no words, and the next catalogue is not asked for some.
                 boolean instrumental = dropPlaceholder(r);
-                // The other two catalogues, in order, and only for a song the first three could
-                // not place. Sequential rather than raced: this is the slow path by definition,
-                // nothing above it is still running by the time it starts, and a song that
-                // already works never reaches it, so what it costs is paid only by songs that
-                // would otherwise show nothing at all.
-                if (r.lines.isEmpty() && online && q != null && !instrumental) {
-                    web(pkg, q, r);
-                    instrumental = dropPlaceholder(r);
-                }
                 // The file, for a streaming player, when nothing else had the song - and not
                 // when a catalogue placed it and said it has no words.
                 if (r.lines.isEmpty() && !files && !instrumental) {
@@ -1375,7 +1366,8 @@ public final class LyricSource {
             }, () -> done.offer(2));
         }
         boolean haveNcm = false;
-        long deadline = android.os.SystemClock.uptimeMillis() + RACE_BUDGET_MS;
+        long waitMs = q == null ? RACE_BUDGET_MS : OnlineLyrics.BUDGET_MS + 1000L;
+        long deadline = android.os.SystemClock.uptimeMillis() + waitMs;
         while (pending > 0) {
             long left = deadline - android.os.SystemClock.uptimeMillis();
             if (left <= 0) {
@@ -1621,60 +1613,30 @@ public final class LyricSource {
     }
 
     /**
-     * By name, from the first two catalogues in the user's order (see OnlineLyrics).
+     * By name, from every enabled catalogue in the user's order (see OnlineLyrics).
      */
     private static void online(String pkg, NcmLyrics.Query q, Rows r) {
         String before = r.why;
         try {
-            OnlineLyrics.Found f = OnlineLyrics.first(pkg, q);
-            if (f == null) {
-                // The settings list can hold as few as one catalogue, so the second name is not
-                // always there to be said.
-                String[] asked = OnlineLyrics.describe(pkg).split(">");
-                r.why = join(before, "no match on " + asked[0]
-                        + (asked.length > 1 ? " or " + asked[1] : ""));
+            OnlineLyrics.Pick p = OnlineLyrics.best(pkg, q);
+            if (p == null) {
+                r.why = join(before, "no match on " + OnlineLyrics.describe(pkg));
                 return;
             }
-            // A line-timed answer is the fallback now, not the verdict: the rest of the user's
-            // list is asked at once for a word-timed copy of the same song. The order alone was
-            // not enough - lrc.red's line-timed "Menit Tambahan" sat ahead of Musixmatch's
-            // richsync, and the tail was never reached because the first two had answered.
-            if (!f.words) {
-                OnlineLyrics.Found w = OnlineLyrics.words(pkg, q);
-                if (w != null) {
-                    Xp.log("[MCLyric] word timings from " + w.who() + " over " + f.who());
-                    f = w;
-                }
-            }
-            take(f, r, before);
+            take(p, r, before);
         } catch (Throwable t) {
             Xp.w("[MCLyric] the by-name lookup failed: " + t);
             r.why = join(before, "by-name error");
         }
     }
 
-    /** The rest of the order - Kuwo, KuGou, LrcLib for most players - all at once. */
-    private static void web(String pkg, NcmLyrics.Query q, Rows r) {
-        String before = r.why;
-        try {
-            OnlineLyrics.Found f = OnlineLyrics.rest(pkg, q);
-            if (f == null) {
-                r.why = join(before, "no match on the rest of " + OnlineLyrics.describe(pkg));
-                return;
-            }
-            take(f, r, before);
-        } catch (Throwable t) {
-            Xp.w("[MCLyric] the second net failed: " + t);
-            r.why = join(before, "second net error");
-        }
-    }
-
-    private static void take(OnlineLyrics.Found f, Rows r, String before) {
-        r.lines = LyricParse.parse(f.body, f.translation, f.roma);
+    private static void take(OnlineLyrics.Pick p, Rows r, String before) {
+        OnlineLyrics.Found f = p.found;
+        r.lines = p.lines;
         r.why = r.lines.isEmpty()
                 ? join(before, f.who() + " " + f.id + " parsed to nothing " + shape(f.body))
                 : r.lines.size() + " lines from " + f.who() + " " + f.id
-                + " (" + (f.words ? "word-timed" : "line-timed")
+                + " (" + p.kind()
                 + (f.translation != null ? " + translation" : "")
                 + (f.roma != null ? " + romanisation" : "") + ")";
         if (!r.lines.isEmpty()) r.source = f.source();

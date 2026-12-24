@@ -148,14 +148,11 @@ final class PaxsenixLyrics {
         if (!title.isEmpty() && title.equals(wantedTitle)) {
             score += 100;
         } else if (!title.isEmpty() && !wantedTitle.isEmpty()
-                && (title.contains(wantedTitle) || wantedTitle.contains(title))) {
+                && LyricMatch.nameMatches(candidate.title, q.title)) {
             score += 50;
         }
-        String artist = attributes.optString("artistName", "")
-                .toLowerCase(java.util.Locale.ROOT).trim();
-        String wantedArtist = q.artist.toLowerCase(java.util.Locale.ROOT).trim();
-        if (!artist.isEmpty() && !wantedArtist.isEmpty()
-                && (artist.contains(wantedArtist) || wantedArtist.contains(artist))) {
+        String artist = attributes.optString("artistName", "").trim();
+        if (!artist.isEmpty() && LyricMatch.nameMatches(artist, q.artist)) {
             score += 50;
         }
         if (attributes.optBoolean("hasTimeSyncedLyrics", false)) {
