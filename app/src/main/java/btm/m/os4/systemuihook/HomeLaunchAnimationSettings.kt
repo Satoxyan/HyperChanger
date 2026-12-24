@@ -131,14 +131,14 @@ internal class HomeLaunchAnimationSettingsStore(private val context: Context) {
         writePresets(local)
         writePresets(remote)
         writeAppliedPreset(remote, appliedPresetId)
-        stageHomeRecentsNativeConfig(context, readHomeRecentsSettings(local))
+        stageHomeNativeConfigAsync(context)
     }
 
     fun update(service: XposedService?, value: HomeLaunchAnimationSettings) {
         val normalized = value.normalized()
         write(local, normalized)
         service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)?.let { write(it, normalized) }
-        stageHomeRecentsNativeConfig(context, readHomeRecentsSettings(local))
+        stageHomeNativeConfigAsync(context)
     }
 
     fun update(service: XposedService?, transform: (HomeLaunchAnimationSettings) -> HomeLaunchAnimationSettings) {

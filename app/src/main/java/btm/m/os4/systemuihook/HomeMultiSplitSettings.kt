@@ -35,15 +35,15 @@ internal class HomeMultiSplitSettingsStore(private val context: Context) {
         }
         write(local, settings)
         write(remote, settings)
-        stageHomeRecentsNativeConfig(context, readHomeRecentsSettings(local), multiSplitSettings = settings)
+        stageHomeNativeConfigAsync(context)
     }
 
-    fun update(service: XposedService?, transform: (HomeMultiSplitSettings) -> HomeMultiSplitSettings): Boolean {
+    fun update(service: XposedService?, transform: (HomeMultiSplitSettings) -> HomeMultiSplitSettings) {
         val updated = transform(settings)
         settings = updated.copy(enabled = updated.enabled && homeSixSplitTargetDevice)
         write(local, settings)
         service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)?.let { write(it, settings) }
-        return stageHomeRecentsNativeConfig(context, readHomeRecentsSettings(local), multiSplitSettings = settings)
+        stageHomeNativeConfigAsync(context)
     }
 
     private fun write(prefs: SharedPreferences, value: HomeMultiSplitSettings) {

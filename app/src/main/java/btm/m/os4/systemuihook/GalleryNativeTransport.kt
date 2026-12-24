@@ -131,7 +131,29 @@ internal fun buildGalleryStageCommand(galleryDataDir: String, expectedSize: Int)
     """.trimIndent()
 }
 
-internal fun stageGalleryNativeConfig(context: Context, settings: GalleryPhotoHookSettings): Boolean = runCatching {
+private val galleryNativeStageRunLock = Any()
+
+private val galleryNativeConfigStagerLock = Any()
+@Volatile private var galleryNativeConfigStager: NativeConfigStager? = null
+
+private fun galleryNativeConfigStager(context: Context): NativeConfigStager {
+    galleryNativeConfigStager?.let { return it }
+    val appContext = context.applicationContext
+    return synchronized(galleryNativeConfigStagerLock) {
+        galleryNativeConfigStager ?: NativeConfigStager("hc-gallery-native-stage") {
+            val settings = readGalleryPhotoHookSettings(
+                appContext.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE),
+            )
+            stageGalleryNativeConfig(appContext, settings)
+        }.also { galleryNativeConfigStager = it }
+    }
+}
+
+internal fun stageGalleryNativeConfigAsync(context: Context, onResult: ((Boolean) -> Unit)? = null) {
+    galleryNativeConfigStager(context).request(onResult)
+}
+
+internal fun stageGalleryNativeConfig(context: Context, settings: GalleryPhotoHookSettings): Boolean = synchronized(galleryNativeStageRunLock) { runCatching {
     val blob = buildGalleryConfigBlob(settings)
     val galleryDataDir = context.packageManager.getApplicationInfo(
         GALLERY_PACKAGE,
@@ -156,4 +178,4 @@ internal fun stageGalleryNativeConfig(context: Context, settings: GalleryPhotoHo
             "${System.currentTimeMillis()}: Gallery config staging failed\n${it.stackTraceToString()}\n",
         )
     }
-}.getOrDefault(false)
+}.getOrDefault(false) }

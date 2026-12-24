@@ -170,10 +170,14 @@ internal class GalleryPhotoHookSettingsStore(private val context: Context) {
         write(service.getRemotePreferences(REMOTE_PREFERENCE_GROUP), settings)
     }
 
-    fun update(service: XposedService?, value: GalleryPhotoHookSettings): Boolean {
+    fun update(
+        service: XposedService?,
+        value: GalleryPhotoHookSettings,
+        onResult: ((Boolean) -> Unit)? = null,
+    ) {
         write(local, value)
         service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)?.let { write(it, value) }
-        return stageGalleryNativeConfig(context, value)
+        stageGalleryNativeConfigAsync(context, onResult)
     }
 
     private fun write(preferences: SharedPreferences, value: GalleryPhotoHookSettings) {
@@ -265,14 +269,16 @@ internal fun GalleryPhotoUiPage(onChanged: () -> Unit = {}, back: () -> Unit) = 
 
     fun update(next: GalleryPhotoHookSettings) {
         s = next
-        if (store.update(service, next)) {
-            onChanged()
-        } else {
-            Toast.makeText(
-                context,
-                tr("galleryConfigWriteFailed", "写入相册配置失败，请检查 Root 权限"),
-                Toast.LENGTH_LONG,
-            ).show()
+        store.update(service, next) { staged ->
+            if (staged) {
+                onChanged()
+            } else {
+                Toast.makeText(
+                    context,
+                    tr("galleryConfigWriteFailed", "写入相册配置失败，请检查 Root 权限"),
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
         }
     }
 

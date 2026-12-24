@@ -49,7 +49,7 @@ internal class WidgetSettingsStore(private val context: Context) {
         service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)?.let { write(it, value) }
         stageNative()
     }
-    private fun stageNative() = stageHomeRecentsNativeConfig(context, readHomeRecentsSettings(local))
+    private fun stageNative() = stageHomeNativeConfigAsync(context)
     private fun write(p: SharedPreferences, value: WidgetSettings) {
         p.edit().apply { value.values().forEach { (key, value) -> putBoolean(key, value) } }.apply()
     }

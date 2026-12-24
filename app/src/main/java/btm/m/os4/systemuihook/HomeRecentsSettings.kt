@@ -43,26 +43,18 @@ internal class HomeRecentsSettingsStore(private val context: Context) {
         settings = if (remote.contains(KEY_HOME_RECENTS_CLEAR_MODE)) read(remote) else settings
         write(local, settings)
         write(remote, settings)
-        stageHomeRecentsNativeConfig(
-            context,
-            settings,
-            readHomeFolderSettings(local),
-            readHomeMaterialSettings(local),
-            readHomeNativeDockSettings(local),
-        )
+        stageHomeNativeConfigAsync(context)
     }
 
-    fun update(service: XposedService?, transform: (HomeRecentsSettings) -> HomeRecentsSettings): Boolean {
+    fun update(
+        service: XposedService?,
+        transform: (HomeRecentsSettings) -> HomeRecentsSettings,
+        onResult: ((Boolean) -> Unit)? = null,
+    ) {
         settings = transform(settings)
         write(local, settings)
         service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)?.let { write(it, settings) }
-        return stageHomeRecentsNativeConfig(
-            context,
-            settings,
-            readHomeFolderSettings(local),
-            readHomeMaterialSettings(local),
-            readHomeNativeDockSettings(local),
-        )
+        stageHomeNativeConfigAsync(context, onResult)
     }
 
     private fun read(prefs: SharedPreferences) = readHomeRecentsSettings(prefs)
@@ -128,6 +120,26 @@ internal fun syncHomeRecentsNativeConfig(
     }
 }
 
+private val homeNativeStageRunLock = Any()
+
+private val homeNativeConfigStagerLock = Any()
+@Volatile private var homeNativeConfigStager: NativeConfigStager? = null
+
+private fun homeNativeConfigStager(context: Context): NativeConfigStager {
+    homeNativeConfigStager?.let { return it }
+    val appContext = context.applicationContext
+    return synchronized(homeNativeConfigStagerLock) {
+        homeNativeConfigStager ?: NativeConfigStager("hc-home-native-stage") {
+            val local = appContext.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
+            stageHomeRecentsNativeConfig(appContext, readHomeRecentsSettings(local))
+        }.also { homeNativeConfigStager = it }
+    }
+}
+
+internal fun stageHomeNativeConfigAsync(context: Context, onResult: ((Boolean) -> Unit)? = null) {
+    homeNativeConfigStager(context).request(onResult)
+}
+
 internal fun stageHomeRecentsNativeConfig(
     context: Context,
     settings: HomeRecentsSettings,
@@ -141,7 +153,8 @@ internal fun stageHomeRecentsNativeConfig(
         context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE),
     ),
     multiSplitSettings: HomeMultiSplitSettings = readLocalHomeMultiSplitSettings(context),
-): Boolean = runCatching {
+): Boolean = synchronized(homeNativeStageRunLock) {
+    runCatching {
     val local = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
     val safety = readModuleSafety(local)
     val desktopAllowed = safety.allows(SafetySection.DESKTOP)
@@ -191,5 +204,5 @@ internal fun stageHomeRecentsNativeConfig(
             "${System.currentTimeMillis()}: Config staging failed\n${it.stackTraceToString()}\n",
         )
     }
+    }.getOrDefault(false)
 }
-    .getOrDefault(false)

@@ -45,10 +45,14 @@ internal class HomeFolderViewportSettingsStore(private val context: Context) {
         write(service.getRemotePreferences(REMOTE_PREFERENCE_GROUP), settings)
     }
 
-    fun update(service: XposedService?, settings: HomeFolderViewportSettings): Boolean {
+    fun update(
+        service: XposedService?,
+        settings: HomeFolderViewportSettings,
+        onResult: ((Boolean) -> Unit)? = null,
+    ) {
         write(local, settings)
         service?.let { syncRemote(it) }
-        return stageHomeRecentsNativeConfig(context, readHomeRecentsSettings(local))
+        stageHomeNativeConfigAsync(context, onResult)
     }
 
     private fun write(preferences: SharedPreferences, settings: HomeFolderViewportSettings) {
@@ -78,9 +82,11 @@ internal fun HomeFolderViewportPreferences(onChanged: () -> Unit) {
         onDispose(unsubscribe)
     }
     fun update(value: HomeFolderViewportSettings) {
-        if (store.update(service, value)) onChanged()
-        else Toast.makeText(context, tr("写入桌面配置失败，请检查 Root 权限",
-            "写入桌面配置失败，请检查 Root 权限"), Toast.LENGTH_LONG).show()
+        store.update(service, value) { staged ->
+            if (staged) onChanged()
+            else Toast.makeText(context, tr("写入桌面配置失败，请检查 Root 权限",
+                "写入桌面配置失败，请检查 Root 权限"), Toast.LENGTH_LONG).show()
+        }
     }
     InterfaceSwitchPreference(
         title = tr("文件夹每页 9 个应用", "文件夹每页 9 个应用"),

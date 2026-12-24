@@ -50,16 +50,14 @@ internal class HomeFolderSettingsStore(private val context: Context) {
         )
         write(local, settings)
         write(remote, settings)
-        stageHomeRecentsNativeConfig(
-            context,
-            readHomeRecentsSettings(local),
-            settings,
-            readHomeMaterialSettings(local),
-            readHomeNativeDockSettings(local),
-        )
+        stageHomeNativeConfigAsync(context)
     }
 
-    fun update(service: XposedService?, transform: (HomeFolderSettings) -> HomeFolderSettings): Boolean {
+    fun update(
+        service: XposedService?,
+        transform: (HomeFolderSettings) -> HomeFolderSettings,
+        onResult: ((Boolean) -> Unit)? = null,
+    ) {
         val updated = transform(settings)
         settings = updated.copy(
             columns = updated.columns.takeIf { it == HOME_FOLDER_CUSTOM_COLUMNS || it in 4..6 } ?: 0,
@@ -68,13 +66,7 @@ internal class HomeFolderSettingsStore(private val context: Context) {
         )
         write(local, settings)
         service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)?.let { write(it, settings) }
-        return stageHomeRecentsNativeConfig(
-            context,
-            readHomeRecentsSettings(local),
-            settings,
-            readHomeMaterialSettings(local),
-            readHomeNativeDockSettings(local),
-        )
+        stageHomeNativeConfigAsync(context, onResult)
     }
 
     private fun write(prefs: SharedPreferences, value: HomeFolderSettings) {

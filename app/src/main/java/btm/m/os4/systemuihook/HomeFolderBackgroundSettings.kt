@@ -54,10 +54,14 @@ internal class HomeFolderBackgroundSettingsStore(private val context: Context) {
         write(service.getRemotePreferences(REMOTE_PREFERENCE_GROUP), settings)
     }
 
-    fun update(service: XposedService?, value: HomeFolderBackgroundSettings): Boolean {
+    fun update(
+        service: XposedService?,
+        value: HomeFolderBackgroundSettings,
+        onResult: ((Boolean) -> Unit)? = null,
+    ) {
         write(local, value)
         service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)?.let { write(it, value) }
-        return stageHomeRecentsNativeConfig(context, readHomeRecentsSettings(local))
+        stageHomeNativeConfigAsync(context, onResult)
     }
 
     private fun write(preferences: SharedPreferences, value: HomeFolderBackgroundSettings) {
@@ -94,9 +98,11 @@ internal fun HomeFolderBackgroundPreference(onChanged: () -> Unit) {
         onDispose(unsubscribe)
     }
     fun update(value: HomeFolderBackgroundSettings) {
-        if (store.update(service, value)) onChanged()
-        else Toast.makeText(context, tr("写入桌面配置失败，请检查 Root 权限",
-            "写入桌面配置失败，请检查 Root 权限"), Toast.LENGTH_LONG).show()
+        store.update(service, value) { staged ->
+            if (staged) onChanged()
+            else Toast.makeText(context, tr("写入桌面配置失败，请检查 Root 权限",
+                "写入桌面配置失败，请检查 Root 权限"), Toast.LENGTH_LONG).show()
+        }
     }
     InterfaceSwitchPreference(
         title = tr("iOS 风格文件夹背景", "iOS 风格文件夹背景"),

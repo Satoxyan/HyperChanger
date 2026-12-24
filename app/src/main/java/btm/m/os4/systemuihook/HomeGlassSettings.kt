@@ -57,7 +57,7 @@ internal fun homeGlassFollowsGlobal(p: SharedPreferences): Boolean =
 
 internal fun stageGlobalHomeGlass(context: Context) {
     val p = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
-    if (homeGlassFollowsGlobal(p)) stageHomeRecentsNativeConfig(context, readHomeRecentsSettings(p))
+    if (homeGlassFollowsGlobal(p)) stageHomeNativeConfigAsync(context)
 }
 
 internal class HomeGlassSettingsStore(private val local: SharedPreferences) {

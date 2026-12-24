@@ -98,6 +98,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.produceState
@@ -405,6 +408,7 @@ private data class CategoryPageEntry(
     val page: PageId,
     val colorIcon: Int,
     val hyperIcon: VariableSymbol,
+    val customIcon: ImageVector? = null,
 )
 
 private data class ClosingSeamlessPage(
@@ -1376,18 +1380,8 @@ private fun Root(
             homeMultiSplitSettings = homeMultiSplitStore.settings
             homeFolderSettings = homeFolderStore.settings
             homeMaterialSettings = homeMaterialStore.settings
-            stageHomeRecentsNativeConfig(
-                context,
-                homeRecentsSettings,
-                homeFolderSettings,
-                homeMaterialSettings,
-                readHomeNativeDockSettings(context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)),
-                homeMultiSplitSettings,
-            )
-            stageGalleryNativeConfig(
-                context,
-                GalleryPhotoHookSettingsStore(context).settings,
-            )
+            stageHomeNativeConfigAsync(context)
+            stageGalleryNativeConfigAsync(context)
         }.onSuccess {
             markRestartTargets(suggestedScopesForHookChange(previousSettings, settings))
             val preferences = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
@@ -1501,114 +1495,116 @@ private fun Root(
         )
     }
     LaunchedEffect(service) {
-        service?.let {
+        service?.let { currentService ->
+            withContext(Dispatchers.IO) {
             restartTracker.withoutTracking {
-                hooks.syncRemote(it)
-                SidebarSettingsStore(context).syncRemote(it)
-                SidebarAppearanceSettingsStore(context).syncRemote(it)
-                SidebarColumnSpacingSettingsStore(context).syncRemote(it)
-                SidebarShapeSettingsStore(context).syncRemote(it)
-                SidebarIconCountSettingsStore(context).syncRemote(it)
-                SidebarFeatureSettingsStore(context).syncRemote(it)
-                PersonalAssistantSettingsStore(context).syncRemote(it)
-                WidgetGlassSettingsStore(context).syncRemote(it)
-                WidgetSettingsStore(context).syncRemote(it)
-                PowerBatterySettingsStore(context).syncRemote(it)
-                PortalSettings.syncRemote(context, it)
-                globalSoftGlassStore.syncRemote(it)
-                globalClearFrostStore.syncRemote(it)
-                VolumePanelGlassSettingsStore(context).syncRemote(it)
-                VolumePanelLayoutSettingsStore(context).syncRemote(it)
-                NotificationTextColorSettingsStore(context).syncRemote(it)
-                ControlCenterRadiusSettingsStore(context).syncRemote(it)
-                ControlCenterTileSmoothingStore(context).syncRemote(it)
-                ControlCenterTopButtonsGlassSettingsStore(context).syncRemote(it)
-                ControlCenterTopButtonsPlacementSettingsStore(context).syncRemote(it)
-                ControlCenterTopButtonsGeometrySettingsStore(context).syncRemote(it)
-                SuperXiaoAiInputGlassSettingsStore(context).syncRemote(it)
-                RearScreenGestureSettingsStore(context).syncRemote(it)
-                RearMiniPlayerSettingsStore(context).syncRemote(it)
-                navigation.syncRemote(it)
-                lockscreenCapsules.syncRemote(it)
-                cameras.syncRemote(it)
-                deviceProfiles.syncRemote(it)
-                appearances.syncRemote(it)
-                airDrop.syncRemote(it)
-                IslandWidthSettingsStore(context).syncRemote(it)
-                StatusBarAdjustmentSettingsStore(context).syncRemote(it)
-                StatusBarSecondsSettingsStore(context).syncRemote(it)
-                StatusBarIconSpacingSettingsStore(context).syncRemote(it)
-                StackedMobileCornerSettingsStore(context).syncRemote(it)
-                StatusBarIconImportStore(context).syncRemote(it)
-                NotificationIslandSettingsStore(context).syncRemote(it)
-                ExpandedIslandGlassSettingsStore(context).syncRemote(it)
-                NotificationStackBlurSettingsStore(context).syncRemote(it)
-                ControlCenterHeaderHeightSettingsStore(context).syncRemote(it)
-                ControlCenterTileLayoutSettingsStore(context).syncRemote(it)
-                ControlCenterTileGroupStore(context).syncRemote(it)
-                ControlCenterTileLayoutLandscapeSettingsStore(context).syncRemote(it)
-                ControlCenterMultiPageSettingsStore(context).syncRemote(it)
-                ControlCenterMediaBigCoverSettingsStore(context).syncRemote(it)
-                ClassicControlCenterSettingsStore(context).syncRemote(it)
-                ControlCenterFocusModeSettingsStore(context).syncRemote(it)
-                IosNotificationBottomOffsetSettingsStore(context).syncRemote(it)
-                IosNotificationExpansionSettingsStore(context).syncRemote(it)
-                IosNotificationWidgetSettingsStore(context).syncRemote(it)
-                IosNotificationRefractionSettingsStore(context).syncRemote(it)
-                ControlCenterCarrierSettingsStore(context).syncRemote(it)
-                ControlCenterClockSettingsStore(context).syncRemote(it)
-                ControlCenterTopContentSettingsStore(context).syncRemote(it)
-                IslandSmoothingSettingsStore(context).syncRemote(it)
-                IslandSpacingSettingsStore(context).syncRemote(it)
-                MultiSmallIslandSettings.Store(context).syncRemote(it)
-                DynamicIslandAppearanceSettingsStore(context).syncRemote(it)
-                LockscreenFaceUnlockSettingsStore(context).syncRemote(it)
-                LockscreenBottomSettingsStore(context).syncRemote(it)
-                LockscreenClockCustomSettingsStore(context).syncRemote(it)
-                LockscreenWidgetExtendedSettingsStore(context).syncRemote(it)
-                LockscreenWidgetGlassSettingsStore(context).syncRemote(it)
-                LockscreenWidgetBackgroundShapeStore(context).syncRemote(it)
-                musicStore.syncRemote(it)
-                HomeFolderBackgroundSettingsStore(context).syncRemote(it)
-                HomeFolderViewportSettingsStore(context).syncRemote(it)
-                GalleryPhotoHookSettingsStore(context).syncRemote(it)
-                HomeLaunchAnimationSettingsStore(context).syncRemote(it)
-                HomeGlassSettingsStore(context).syncRemote(it)
-                dockStore.syncRemote(it)
-                homeRecentsStore.syncRemote(it)
-                homeMultiSplitStore.syncRemote(it)
-                homeFolderStore.syncRemote(it)
-                homeMaterialStore.syncRemote(it)
-                settingsAppStore.syncRemote(it)
-                SettingsEntryIconStore(context).syncRemote(it)
-                SettingsModuleEntryIconStore(context).syncRemote(it)
-                SettingsEntryAppearanceSettingsStore(context).syncRemote(it)
-                appThemeStore.syncRemote(it)
-                SettingsAdvancedColorStyleSettingsStore(context).syncRemote(it)
-                SettingsTitleBarBlurSettingsStore(context).syncRemote(it)
-                SettingsFloatingSearchSettingsStore(context).syncRemote(it)
-                SettingsLayoutSettingsStore(context).syncRemote(it)
-                superXiaoAiStore.syncRemote(it)
-                systemUpdateStore.syncRemote(it)
-                SystemUpdateUiStore(context).syncRemote(it)
-                SystemUpdateTitleBarBlurSettingsStore(context).syncRemote(it)
-                settings = hooks.settings
-                navigationSettings = navigation.settings
-                lockscreenCapsuleSettings = lockscreenCapsules.settings
-                cameraSettings = cameras.settings
-                deviceProfile = deviceProfiles.settings
-                appearance = appearances.settings
-                airDropSettings = airDrop.settings
-                musicWhitelist = musicStore.apps
-                dockSettings = dockStore.settings
-                homeRecentsSettings = homeRecentsStore.settings
-                homeMultiSplitSettings = homeMultiSplitStore.settings
-                homeFolderSettings = homeFolderStore.settings
-                homeMaterialSettings = homeMaterialStore.settings
-                settingsApp = settingsAppStore.settings
-                superXiaoAi = superXiaoAiStore.settings
-                systemUpdate = systemUpdateStore.settings
+                hooks.syncRemote(currentService)
+                SidebarSettingsStore(context).syncRemote(currentService)
+                SidebarAppearanceSettingsStore(context).syncRemote(currentService)
+                SidebarColumnSpacingSettingsStore(context).syncRemote(currentService)
+                SidebarShapeSettingsStore(context).syncRemote(currentService)
+                SidebarIconCountSettingsStore(context).syncRemote(currentService)
+                SidebarFeatureSettingsStore(context).syncRemote(currentService)
+                PersonalAssistantSettingsStore(context).syncRemote(currentService)
+                WidgetGlassSettingsStore(context).syncRemote(currentService)
+                WidgetSettingsStore(context).syncRemote(currentService)
+                PowerBatterySettingsStore(context).syncRemote(currentService)
+                PortalSettings.syncRemote(context, currentService)
+                globalSoftGlassStore.syncRemote(currentService)
+                globalClearFrostStore.syncRemote(currentService)
+                VolumePanelGlassSettingsStore(context).syncRemote(currentService)
+                VolumePanelLayoutSettingsStore(context).syncRemote(currentService)
+                NotificationTextColorSettingsStore(context).syncRemote(currentService)
+                ControlCenterRadiusSettingsStore(context).syncRemote(currentService)
+                ControlCenterTileSmoothingStore(context).syncRemote(currentService)
+                ControlCenterTopButtonsGlassSettingsStore(context).syncRemote(currentService)
+                ControlCenterTopButtonsPlacementSettingsStore(context).syncRemote(currentService)
+                ControlCenterTopButtonsGeometrySettingsStore(context).syncRemote(currentService)
+                SuperXiaoAiInputGlassSettingsStore(context).syncRemote(currentService)
+                RearScreenGestureSettingsStore(context).syncRemote(currentService)
+                RearMiniPlayerSettingsStore(context).syncRemote(currentService)
+                navigation.syncRemote(currentService)
+                lockscreenCapsules.syncRemote(currentService)
+                cameras.syncRemote(currentService)
+                deviceProfiles.syncRemote(currentService)
+                appearances.syncRemote(currentService)
+                airDrop.syncRemote(currentService)
+                IslandWidthSettingsStore(context).syncRemote(currentService)
+                StatusBarAdjustmentSettingsStore(context).syncRemote(currentService)
+                StatusBarSecondsSettingsStore(context).syncRemote(currentService)
+                StatusBarIconSpacingSettingsStore(context).syncRemote(currentService)
+                StackedMobileCornerSettingsStore(context).syncRemote(currentService)
+                StatusBarIconImportStore(context).syncRemote(currentService)
+                NotificationIslandSettingsStore(context).syncRemote(currentService)
+                ExpandedIslandGlassSettingsStore(context).syncRemote(currentService)
+                NotificationStackBlurSettingsStore(context).syncRemote(currentService)
+                ControlCenterHeaderHeightSettingsStore(context).syncRemote(currentService)
+                ControlCenterTileLayoutSettingsStore(context).syncRemote(currentService)
+                ControlCenterTileGroupStore(context).syncRemote(currentService)
+                ControlCenterTileLayoutLandscapeSettingsStore(context).syncRemote(currentService)
+                ControlCenterMultiPageSettingsStore(context).syncRemote(currentService)
+                ControlCenterMediaBigCoverSettingsStore(context).syncRemote(currentService)
+                ClassicControlCenterSettingsStore(context).syncRemote(currentService)
+                ControlCenterFocusModeSettingsStore(context).syncRemote(currentService)
+                IosNotificationBottomOffsetSettingsStore(context).syncRemote(currentService)
+                IosNotificationExpansionSettingsStore(context).syncRemote(currentService)
+                IosNotificationWidgetSettingsStore(context).syncRemote(currentService)
+                IosNotificationRefractionSettingsStore(context).syncRemote(currentService)
+                ControlCenterCarrierSettingsStore(context).syncRemote(currentService)
+                ControlCenterClockSettingsStore(context).syncRemote(currentService)
+                ControlCenterTopContentSettingsStore(context).syncRemote(currentService)
+                IslandSmoothingSettingsStore(context).syncRemote(currentService)
+                IslandSpacingSettingsStore(context).syncRemote(currentService)
+                MultiSmallIslandSettings.Store(context).syncRemote(currentService)
+                DynamicIslandAppearanceSettingsStore(context).syncRemote(currentService)
+                LockscreenFaceUnlockSettingsStore(context).syncRemote(currentService)
+                LockscreenBottomSettingsStore(context).syncRemote(currentService)
+                LockscreenClockCustomSettingsStore(context).syncRemote(currentService)
+                LockscreenWidgetExtendedSettingsStore(context).syncRemote(currentService)
+                LockscreenWidgetGlassSettingsStore(context).syncRemote(currentService)
+                LockscreenWidgetBackgroundShapeStore(context).syncRemote(currentService)
+                musicStore.syncRemote(currentService)
+                HomeFolderBackgroundSettingsStore(context).syncRemote(currentService)
+                HomeFolderViewportSettingsStore(context).syncRemote(currentService)
+                GalleryPhotoHookSettingsStore(context).syncRemote(currentService)
+                HomeLaunchAnimationSettingsStore(context).syncRemote(currentService)
+                HomeGlassSettingsStore(context).syncRemote(currentService)
+                dockStore.syncRemote(currentService)
+                homeRecentsStore.syncRemote(currentService)
+                homeMultiSplitStore.syncRemote(currentService)
+                homeFolderStore.syncRemote(currentService)
+                homeMaterialStore.syncRemote(currentService)
+                settingsAppStore.syncRemote(currentService)
+                SettingsEntryIconStore(context).syncRemote(currentService)
+                SettingsModuleEntryIconStore(context).syncRemote(currentService)
+                SettingsEntryAppearanceSettingsStore(context).syncRemote(currentService)
+                appThemeStore.syncRemote(currentService)
+                SettingsAdvancedColorStyleSettingsStore(context).syncRemote(currentService)
+                SettingsTitleBarBlurSettingsStore(context).syncRemote(currentService)
+                SettingsFloatingSearchSettingsStore(context).syncRemote(currentService)
+                SettingsLayoutSettingsStore(context).syncRemote(currentService)
+                superXiaoAiStore.syncRemote(currentService)
+                systemUpdateStore.syncRemote(currentService)
+                SystemUpdateUiStore(context).syncRemote(currentService)
+                SystemUpdateTitleBarBlurSettingsStore(context).syncRemote(currentService)
             }
+            }
+            settings = hooks.settings
+            navigationSettings = navigation.settings
+            lockscreenCapsuleSettings = lockscreenCapsules.settings
+            cameraSettings = cameras.settings
+            deviceProfile = deviceProfiles.settings
+            appearance = appearances.settings
+            airDropSettings = airDrop.settings
+            musicWhitelist = musicStore.apps
+            dockSettings = dockStore.settings
+            homeRecentsSettings = homeRecentsStore.settings
+            homeMultiSplitSettings = homeMultiSplitStore.settings
+            homeFolderSettings = homeFolderStore.settings
+            homeMaterialSettings = homeMaterialStore.settings
+            settingsApp = settingsAppStore.settings
+            superXiaoAi = superXiaoAiStore.settings
+            systemUpdate = systemUpdateStore.settings
         }
     }
     AppInterfaceTheme(controller = controller, monetEnabled = appThemeSettings.monetEnabled) {
@@ -1714,30 +1710,33 @@ private fun Root(
             },
             updateHomeRecents = { transform ->
                 val before = homeRecentsStore.settings
-                val staged = homeRecentsStore.update(service, transform)
-                homeRecentsSettings = homeRecentsStore.settings
-                if (staged && before != homeRecentsSettings) {
-                    markRestartTargets(setOf(ScopeApplication.DESKTOP))
-                } else if (!staged) {
-                    Toast.makeText(context, tr("写入桌面配置失败，请检查 Root 权限", "写入桌面配置失败，请检查 Root 权限"), Toast.LENGTH_LONG).show()
+                homeRecentsStore.update(service, transform) { staged ->
+                    if (staged && before != homeRecentsStore.settings) {
+                        markRestartTargets(setOf(ScopeApplication.DESKTOP))
+                    } else if (!staged) {
+                        Toast.makeText(context, tr("写入桌面配置失败，请检查 Root 权限", "写入桌面配置失败，请检查 Root 权限"), Toast.LENGTH_LONG).show()
+                    }
                 }
+                homeRecentsSettings = homeRecentsStore.settings
             },
             updateHomeFolder = { transform ->
                 val before = homeFolderStore.settings
-                val staged = homeFolderStore.update(service, transform)
-                homeFolderSettings = homeFolderStore.settings
-                if (staged && before != homeFolderSettings) {
-                    markRestartTargets(setOf(ScopeApplication.DESKTOP))
-                } else if (!staged) {
-                    Toast.makeText(context, tr("写入桌面配置失败，请检查 Root 权限", "写入桌面配置失败，请检查 Root 权限"), Toast.LENGTH_LONG).show()
+                homeFolderStore.update(service, transform) { staged ->
+                    if (staged && before != homeFolderStore.settings) {
+                        markRestartTargets(setOf(ScopeApplication.DESKTOP))
+                    } else if (!staged) {
+                        Toast.makeText(context, tr("写入桌面配置失败，请检查 Root 权限", "写入桌面配置失败，请检查 Root 权限"), Toast.LENGTH_LONG).show()
+                    }
                 }
+                homeFolderSettings = homeFolderStore.settings
             },
             updateHomeMaterial = { transform ->
                 val before = homeMaterialStore.settings
-                val staged = homeMaterialStore.update(service, transform)
+                homeMaterialStore.update(service, transform) { staged ->
+                    if (staged && before != homeMaterialStore.settings) markRestartTargets(setOf(ScopeApplication.DESKTOP))
+                    else if (!staged) Toast.makeText(context, tr("写入桌面配置失败，请检查 Root 权限", "写入桌面配置失败，请检查 Root 权限"), Toast.LENGTH_LONG).show()
+                }
                 homeMaterialSettings = homeMaterialStore.settings
-                if (staged && before != homeMaterialSettings) markRestartTargets(setOf(ScopeApplication.DESKTOP))
-                else if (!staged) Toast.makeText(context, tr("写入桌面配置失败，请检查 Root 权限", "写入桌面配置失败，请检查 Root 权限"), Toast.LENGTH_LONG).show()
             },
             updateCamera = { transform ->
                 val before = cameras.settings
@@ -2067,7 +2066,8 @@ private fun Shell(
     var retainedPage by remember { mutableStateOf<PageId?>(null) }
     var navigatingForward by remember { mutableStateOf(true) }
     if (page != null) retainedPage = page
-    val openRootPage: (PageId) -> Unit = { target ->
+    val openRootPage: (PageId) -> Unit = rootOpen@{ target ->
+        if (target == PageId.LOCKSCREEN_LYRIC_OFFSETS && !settings.lockscreenMusicLyricsEnabled) return@rootOpen
         if (ordinaryClosingIndex == -1) {
             val reopen = if (pageStack.isEmpty()) {
                 closingOverlays.lastOrNull { it.stackIndex == 0 && it.page == target }
@@ -2095,7 +2095,8 @@ private fun Shell(
             if (target == PageId.DISCLAIMER) disclaimerRead = true
         }
     }
-    val openNestedPage: (PageId) -> Unit = { target ->
+    val openNestedPage: (PageId) -> Unit = nestedOpen@{ target ->
+        if (target == PageId.LOCKSCREEN_LYRIC_OFFSETS && !settings.lockscreenMusicLyricsEnabled) return@nestedOpen
         if (ordinaryClosingIndex == -1 && pageStack.lastOrNull() != target) {
             val nextIndex = pageStack.size
             val reopen = closingOverlays.lastOrNull { it.stackIndex == nextIndex && it.page == target }
@@ -2154,6 +2155,9 @@ private fun Shell(
                 }
             }
         }
+    }
+    LaunchedEffect(page, settings.lockscreenMusicLyricsEnabled) {
+        if (page == PageId.LOCKSCREEN_LYRIC_OFFSETS && !settings.lockscreenMusicLyricsEnabled) dismissPage()
     }
     val topSeamlessEntry = seamless.entries[pageStack.lastIndex]
     val backState = rememberMomentumPredictiveBack(
@@ -2320,6 +2324,7 @@ private fun Shell(
                     when (currentTab) {
                         Tab.CATEGORY -> CategoryHome(
                             connected = service != null,
+                            lyricsEnabled = settings.lockscreenMusicLyricsEnabled,
                             homeIconStyle = homeIconStyle,
                             open = openRootPage,
                             searchMounted = homeSearchActive,
@@ -2699,6 +2704,7 @@ private fun BottomBar(
 @Composable
 private fun CategoryHome(
     connected: Boolean,
+    lyricsEnabled: Boolean,
     homeIconStyle: ModuleHomeIconStyle,
     open: (PageId) -> Unit,
     searchMounted: Boolean,
@@ -2814,7 +2820,12 @@ private fun CategoryHome(
                             R.drawable.hc_home_statusbar, MiuixIcons.Symbol.ControlCenter),
                         CategoryPageEntry(tr("锁屏", "锁屏"), PageId.LOCK,
                             R.drawable.hc_home_lockscreen, MiuixIcons.Symbol.LockScreen),
-                    ),
+                        if (lyricsEnabled) {
+                            CategoryPageEntry(tr("hmcLyricOffset", "歌词偏移"), PageId.LOCKSCREEN_LYRIC_OFFSETS,
+                                R.drawable.hc_home_lockscreen, MiuixIcons.Symbol.LockScreen,
+                                customIcon = Icons.AutoMirrored.Filled.FormatAlignLeft)
+                        } else null,
+                    ).filterNotNull(),
                     iconStyle = homeIconStyle,
                     enabled = connected,
                     open = open,
@@ -2878,9 +2889,14 @@ private fun CategoryGroup(
                 title = entry.title,
                 enabled = enabled,
                 startAction = {
-                    val (painter, tint) = when (iconStyle) {
-                        ModuleHomeIconStyle.HYPER -> rememberSymbolPainter(entry.hyperIcon) to MiuixTheme.colorScheme.onSurface
-                        ModuleHomeIconStyle.COLOR -> painterResource(entry.colorIcon) to MiuixTheme.colorScheme.primary
+                    val painter = when {
+                        entry.customIcon != null -> rememberVectorPainter(entry.customIcon)
+                        iconStyle == ModuleHomeIconStyle.HYPER -> rememberSymbolPainter(entry.hyperIcon)
+                        else -> painterResource(entry.colorIcon)
+                    }
+                    val tint = when (iconStyle) {
+                        ModuleHomeIconStyle.HYPER -> MiuixTheme.colorScheme.onSurface
+                        ModuleHomeIconStyle.COLOR -> MiuixTheme.colorScheme.primary
                     }
                     Image(
                         painter = painter,
@@ -5129,9 +5145,10 @@ private fun HomeGlassMaterialControls(dock: Boolean) {
     fun apply(transform: (HomeGlassSurfaceSettings) -> HomeGlassSurfaceSettings) {
         store.update(service, dock, transform)
         selected = store.read(dock)
-        val p = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
-        if (stageHomeRecentsNativeConfig(context, readHomeRecentsSettings(p))) changed()
-        else Toast.makeText(context, tr("写入桌面配置失败，请检查 Root 权限", "写入桌面配置失败，请检查 Root 权限"), Toast.LENGTH_LONG).show()
+        stageHomeNativeConfigAsync(context) { staged ->
+            if (staged) changed()
+            else Toast.makeText(context, tr("写入桌面配置失败，请检查 Root 权限", "写入桌面配置失败，请检查 Root 权限"), Toast.LENGTH_LONG).show()
+        }
     }
     Column {
         if (dock) {
@@ -17816,11 +17833,6 @@ private fun HyperMusicCoverOptions(section: HyperMusicCoverSection, open: (PageI
                         onClick = { open(PageId.LOCKSCREEN_LYRIC_SOURCES) },
                     )
                 }
-                SharedViewArrowPreference(
-                    title = tr("hmcLyricOffset", "歌词偏移"),
-                    summary = tr("hmcLyricOffsetSummary", "按歌曲和来源调整歌词时间"),
-                    onClick = { open(PageId.LOCKSCREEN_LYRIC_OFFSETS) },
-                )
                 SharedViewArrowPreference(
                     title = tr("hmcLyricClearCache", "删除已缓存歌词"),
                     summary = tr("hmcLyricClearCacheSummary", "清除已记住和已下载的在线歌词，并重新查找当前歌曲"),
