@@ -1057,6 +1057,13 @@ class HyperSystemUiModule : XposedModule() {
     private fun installPackageHooks(param: PackageLoadedParam) {
         if (!HookModuleSafety.enter(this, param.packageName)) return
         if (!OsCompatibility.areHooksAllowed()) return
+        if (param.packageName == SYSTEM_UI && !lockscreenNotificationHookInstalled) {
+            installLockscreenNotificationHook(
+                param.defaultClassLoader,
+                getRemotePreferences(REMOTE_PREFERENCE_GROUP),
+            )
+            lockscreenNotificationHookInstalled = true
+        }
         runCatching {
             HyperMusicCoverRuntimeBridge.install(this, param.packageName, param.defaultClassLoader) { view, loader ->
                 applyMiniPlayerMaterial(view, miniPlayerAppearance(getRemotePreferences(REMOTE_PREFERENCE_GROUP)), loader)
@@ -1382,10 +1389,6 @@ class HyperSystemUiModule : XposedModule() {
                         // class-load discovery below will retry when the plugin appears later.
                         focusIslandWhitelistPluginHooksInstalled =
                             installFocusIslandWhitelistPluginHooks(param.defaultClassLoader, preferences)
-                    }
-                    if (param.packageName == SYSTEM_UI && !lockscreenNotificationHookInstalled) {
-                        installLockscreenNotificationHook(param.defaultClassLoader, preferences)
-                        lockscreenNotificationHookInstalled = true
                     }
                     if (param.packageName == SYSTEM_UI && !lockscreenMediaNotificationHookInstalled) {
                         // New MediaCard/CardTouch own the header lifecycle and lyric page button.
@@ -8176,6 +8179,7 @@ class HyperSystemUiModule : XposedModule() {
 
     private fun installLockscreenNotificationHook(classLoader: ClassLoader, preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.NOTIFICATIONS)) return
+        registerLockscreenNotificationPreferenceListener(preferences)
         val shelfSpaceHookInstalled = runCatching {
             val legacyFlowClass = classLoader.loadClass(FOD_SHELF_SPACE_FLOW_CLASS)
             hook(legacyFlowClass.getDeclaredMethod("invokeSuspend", Any::class.java))
@@ -8192,6 +8196,7 @@ class HyperSystemUiModule : XposedModule() {
         val positionFlows = findFodNotificationPositionFlows(classLoader)
         var positionHookCount = 0
         positionFlows.forEachIndexed { index, positionFlowClass ->
+            installLockscreenNotificationCombineHook(positionFlowClass, classLoader, preferences, index)
             runCatching {
                 val flowsField = positionFlowClass.getDeclaredField("\u0024flows\u0024inlined")
                     .apply { isAccessible = true }
@@ -8203,14 +8208,13 @@ class HyperSystemUiModule : XposedModule() {
                     .setId("lockscreen-notification-fod-position-$index")
                     .intercept { chain ->
                         runCatching {
-                            installFodEnrollmentFlowOverride(
+                            installLockscreenNotificationWakeFlow(
                                 chain.thisObject,
                                 flowsField,
-                                positionFlowClass.classLoader,
-                                preferences,
+                                classLoader,
                             )
                         }.onFailure { error ->
-                            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not override lockscreen FOD position", error)
+                            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not attach lockscreen notification wake flow", error)
                         }
                         val originalCollector = chain.getArg(0) ?: return@intercept chain.proceed()
                         val collectorType = collect.parameterTypes.firstOrNull()
@@ -8299,66 +8303,131 @@ class HyperSystemUiModule : XposedModule() {
     }
 
     /**
-     * Makes the final combine input (hasEnrolledTemplatesFlow) report false while the feature is
-     * enabled.  Decorating the source flow keeps preference changes live and leaves all other
-     * FOD behavior untouched.
+     * The OEM combine is stateIn(Eagerly) over seven fixed inputs. Adding an eighth wake flow
+     * makes preference changes reach its lambda instead of leaving consumers on a stale value.
      */
-    private fun installFodEnrollmentFlowOverride(
+    private fun installLockscreenNotificationWakeFlow(
         combineFlow: Any?,
         flowsField: java.lang.reflect.Field,
         classLoader: ClassLoader,
-        preferences: SharedPreferences,
     ) {
         val owner = combineFlow ?: return
-        val flows = flowsField.get(owner) as? Array<Any?> ?: return
-        if (flows.isEmpty()) return
-        synchronized(fodEnrollmentFlowOverrides) {
-            if (fodEnrollmentFlowOverrides.containsKey(owner)) return
-            val sourceFlow = flows.lastOrNull() ?: return
-            val flowClass = classLoader.loadClass("kotlinx.coroutines.flow.Flow")
-            if (!flowClass.isInstance(sourceFlow)) return
-            flows[flows.lastIndex] = createFodEnrollmentFlowOverride(
-                sourceFlow,
-                flowClass,
-                classLoader,
-                preferences,
-            )
-            fodEnrollmentFlowOverrides[owner] = sourceFlow
+        val flows = flowsField.get(owner) as? Array<*> ?: return
+        if (flows.size != 7) return
+        val flowClass = flowsField.type.componentType ?: return
+        val loader = flowClass.classLoader ?: classLoader
+        synchronized(lockscreenNotificationWakeFlows) {
+            // collect can run again for the same combine; its array is already eight inputs.
+            if ((flowsField.get(owner) as? Array<*>)?.size == 8) return
+            val wakeFlow = Class.forName(
+                flowClass.packageName + ".StateFlowKt",
+                false,
+                loader,
+            ).getMethod("MutableStateFlow", Any::class.java).invoke(null, 0)
+            val inputs = java.lang.reflect.Array.newInstance(flowClass, 8)
+            System.arraycopy(flows, 0, inputs, 0, 7)
+            java.lang.reflect.Array.set(inputs, 7, wakeFlow)
+            flowsField.set(owner, inputs)
+            lockscreenNotificationWakeFlows += WeakReference(wakeFlow)
         }
     }
 
-    private fun createFodEnrollmentFlowOverride(
-        sourceFlow: Any,
-        flowClass: Class<*>,
+    private fun registerLockscreenNotificationPreferenceListener(preferences: SharedPreferences) {
+        if (lockscreenNotificationPreferenceListener != null) return
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == KEY_LOCKSCREEN_NOTIFICATION_BOTTOM_OFFSET_ENABLED ||
+                key == KEY_LOCKSCREEN_NOTIFICATION_BOTTOM_OFFSET ||
+                key == KEY_NOTIFICATION_FOD_POSITION_LIMIT_REMOVED ||
+                key == KEY_NOTIFICATION_FOD_MODE ||
+                key == KEY_NOTIFICATIONS_IGNORE_FOD
+            ) {
+                wakeLockscreenNotificationPositionFlows()
+            }
+        }
+        runCatching {
+            preferences.registerOnSharedPreferenceChangeListener(listener)
+            lockscreenNotificationPreferenceListener = listener
+        }.onFailure { error ->
+            btm.m.os4.systemuihook.HookModuleLogger.log(
+                this,
+                Log.WARN,
+                TAG,
+                "Could not observe lockscreen notification setting changes",
+                error,
+            )
+        }
+    }
+
+    private fun wakeLockscreenNotificationPositionFlows() {
+        synchronized(lockscreenNotificationWakeFlows) {
+            val iterator = lockscreenNotificationWakeFlows.iterator()
+            var wakeValue = ++lockscreenNotificationWakeGeneration
+            while (iterator.hasNext()) {
+                val wakeFlow = iterator.next().get()
+                if (wakeFlow == null) {
+                    iterator.remove()
+                    continue
+                }
+                runCatching {
+                    Class.forName(
+                        wakeFlow.javaClass.packageName + ".MutableStateFlow",
+                        false,
+                        wakeFlow.javaClass.classLoader,
+                    ).getMethod("setValue", Any::class.java).invoke(wakeFlow, wakeValue++)
+                }.onFailure { error ->
+                    iterator.remove()
+                    btm.m.os4.systemuihook.HookModuleLogger.log(
+                        this,
+                        Log.WARN,
+                        TAG,
+                        "Could not wake lockscreen notification position flow",
+                        error,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun installLockscreenNotificationCombineHook(
+        positionFlowClass: Class<*>,
         classLoader: ClassLoader,
         preferences: SharedPreferences,
-    ): Any = java.lang.reflect.Proxy.newProxyInstance(
-        classLoader,
-        arrayOf(flowClass),
-    ) { _, method, args ->
-        val invocationArgs = args ?: emptyArray()
-        if (method.name != "collect" || invocationArgs.isEmpty()) {
-            return@newProxyInstance method.invoke(sourceFlow, *invocationArgs)
+        index: Int,
+    ) {
+        runCatching {
+            val combineClass = (positionFlowClass.classLoader ?: classLoader)
+                .loadClass("${positionFlowClass.name}\$3")
+            val invoke = combineClass.declaredMethods.firstOrNull {
+                it.name == "invoke" && it.parameterCount == 3
+            } ?: error("nsslLockYPosition combine lambda invoke was not found")
+            invoke.isAccessible = true
+            hook(invoke)
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("lockscreen-notification-position-combine-$index")
+                .intercept { chain ->
+                    @Suppress("UNCHECKED_CAST")
+                    val values = chain.getArg(1) as? Array<Any?>
+                    if (values != null && values.size >= 7 &&
+                        isNotificationFodPositionLimitRemoved(preferences)
+                    ) {
+                        val effective = values.copyOf()
+                        effective[6] = false
+                        val args = chain.args.toTypedArray()
+                        args[1] = effective
+                        chain.proceed(args)
+                    } else {
+                        chain.proceed()
+                    }
+                }
+        }.onFailure { error ->
+            btm.m.os4.systemuihook.HookModuleLogger.log(
+                this,
+                Log.WARN,
+                TAG,
+                "Could not install lockscreen notification combine hook",
+                error,
+            )
         }
-        val originalCollector = invocationArgs[0] ?: return@newProxyInstance method.invoke(
-            sourceFlow,
-            *invocationArgs,
-        )
-        val collectorClass = method.parameterTypes.firstOrNull()
-            ?: return@newProxyInstance method.invoke(sourceFlow, *invocationArgs)
-        val forwardingCollector = java.lang.reflect.Proxy.newProxyInstance(
-            collectorClass.classLoader ?: classLoader,
-            arrayOf(collectorClass),
-        ) { _, collectorMethod, collectorArgs ->
-            val forwardedArgs = collectorArgs?.copyOf() ?: emptyArray()
-            if (collectorMethod.name == "emit" && forwardedArgs.isNotEmpty() &&
-                isNotificationFodPositionLimitRemoved(preferences)
-            ) {
-                forwardedArgs[0] = false
-            }
-            collectorMethod.invoke(originalCollector, *forwardedArgs)
-        }
-        method.invoke(sourceFlow, forwardingCollector, *invocationArgs.drop(1).toTypedArray())
     }
 
     private fun createLockscreenNotificationPositionCollector(
@@ -12906,7 +12975,10 @@ class HyperSystemUiModule : XposedModule() {
         private val lockscreenMusicLockscreenControllers = Collections.synchronizedMap(
             WeakHashMap<View, LockscreenMusicLockscreenController>(),
         )
-        private val fodEnrollmentFlowOverrides = WeakHashMap<Any, Any>()
+        private val lockscreenNotificationWakeFlows = mutableListOf<WeakReference<Any>>()
+        private var lockscreenNotificationWakeGeneration = 0
+        private var lockscreenNotificationPreferenceListener:
+            SharedPreferences.OnSharedPreferenceChangeListener? = null
         private val mediaMaterialApplying = ThreadLocal<Boolean>()
         private val focusMaterialApplying = ThreadLocal<Boolean>()
         private val normalNotificationGlassParamsCache =
