@@ -4190,6 +4190,10 @@ class HyperSystemUiModule : XposedModule() {
     private val softGlassRefreshing = ThreadLocal<Boolean>()
     private val softGlassBlendDispatching = ThreadLocal<Boolean>()
     private val volumeMaterialDispatching = ThreadLocal<Boolean>()
+    private val volumeExpandedMaterialApplied = WeakHashMap<View, Boolean>()
+    private val volumePanelExpandedStates = WeakHashMap<View, VolumePanelExpandedState>()
+    @Volatile private var volumeGlassTokenClassLoader: ClassLoader? = null
+    @Volatile private var volumeGlassTokenCache: Any? = null
     private val standaloneSoftGlassSurfaces = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
     private val classicCcShadeSurfaces = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
     private val softGlassRefresh = Runnable {
@@ -4245,6 +4249,135 @@ class HyperSystemUiModule : XposedModule() {
     }
 
     private fun volumeGlobalGlassSelected(): Boolean = volumeGlassRuntime?.state?.globalSelected == true
+
+    private class VolumePanelExpandedState {
+        @Volatile var expanded: Boolean = false
+        @Volatile var controlCenter: Boolean = false
+    }
+
+    private fun volumePanelStateFor(view: View, create: Boolean = false): VolumePanelExpandedState? {
+        val root = runCatching { view.rootView }.getOrNull()
+        synchronized(volumePanelExpandedStates) {
+            volumePanelExpandedStates[view]?.let { return it }
+            var current = view.parent as? View
+            while (current != null) {
+                volumePanelExpandedStates[current]?.let { return it }
+                current = current.parent as? View
+            }
+            if (root != null) volumePanelExpandedStates[root]?.let { return it }
+            if (!create) return null
+            return VolumePanelExpandedState().also {
+                volumePanelExpandedStates[view] = it
+                if (root != null) volumePanelExpandedStates[root] = it
+            }
+        }
+    }
+
+    private fun recordVolumePanelState(view: View?, expanded: Boolean?, controlCenter: Boolean?) {
+        if (view == null) return
+        val state = volumePanelStateFor(view, true) ?: return
+        if (expanded != null) state.expanded = expanded
+        if (controlCenter != null) state.controlCenter = controlCenter
+        synchronized(volumePanelExpandedStates) {
+            volumePanelExpandedStates[view] = state
+            runCatching { view.rootView }.getOrNull()?.let { volumePanelExpandedStates[it] = state }
+        }
+    }
+
+    private fun isVolumePanelControlCenter(dialogView: View?): Boolean {
+        if (dialogView == null) return false
+        if (volumePanelStateFor(dialogView)?.controlCenter == true) return true
+        return readField(readField(dialogView, "mMotion"), "isControlCenterPanel") == true
+    }
+
+    private fun expandedVolumeGlassActive(view: View): Boolean {
+        if (!volumeGlobalGlassSelected() || softGlassRuntime?.settings?.enabled != true) return false
+        val state = volumePanelStateFor(view) ?: return false
+        return state.expanded && !state.controlCenter
+    }
+
+    private fun volumeExpandedGlassTokenFor(view: View): Any? {
+        val loader = view.javaClass.classLoader
+        if (volumeGlassTokenClassLoader === loader) volumeGlassTokenCache?.let { return it }
+        val token = runCatching {
+            val styleClass = Class.forName(MI_BACKGROUND_STYLE_CLASS, false, loader)
+            val instance = styleClass.getField("INSTANCE").get(null)
+            styleClass.getMethod("getVOLUMPANEL_EXPAND_GLASS_TOKEN").invoke(instance)
+        }.getOrNull()
+        if (token != null) {
+            volumeGlassTokenClassLoader = loader
+            volumeGlassTokenCache = token
+        }
+        return token
+    }
+
+    private fun applyExpandedVolumeGlass(view: View): Boolean {
+        val token = volumeExpandedGlassTokenFor(view) ?: return false
+        val classLoader = view.javaClass.classLoader
+        val styleMethod = runCatching {
+            Class.forName(MI_BACKGROUND_STYLE_CLASS, false, classLoader).methods.firstOrNull {
+                it.name == "setMiBackgroundStyle" && it.parameterCount == 3 &&
+                    it.parameterTypes[0] == View::class.java
+            }
+        }.getOrNull() ?: return false
+        runCatching {
+            Class.forName(MI_BLUR_COMPAT_CLASS, false, classLoader).methods.firstOrNull {
+                it.name == "setMiViewBlurModeCompat" && it.parameterCount == 2 &&
+                    it.parameterTypes[0] == View::class.java &&
+                    it.parameterTypes[1] == Int::class.javaPrimitiveType
+            }?.invoke(null, view, 1)
+        }
+        view.background = null
+        val previous = volumeMaterialDispatching.get()
+        volumeMaterialDispatching.set(true)
+        val applied = try {
+            runCatching { styleMethod.invoke(null, view, null, token) }.isSuccess
+        } finally {
+            if (previous == null) volumeMaterialDispatching.remove() else volumeMaterialDispatching.set(previous)
+        }
+        if (applied) synchronized(volumeExpandedMaterialApplied) { volumeExpandedMaterialApplied[view] = true }
+        return applied
+    }
+
+    private fun ensureExpandedVolumeGlass(view: View): Boolean {
+        val applied = synchronized(volumeExpandedMaterialApplied) { volumeExpandedMaterialApplied[view] == true }
+        if (applied && view.background == null) return true
+        return applyExpandedVolumeGlass(view)
+    }
+
+    private fun applyExpandedVolumeBlur(view: View, radius: Int, smallRadius: Int, largeRadius: Int) {
+        val classLoader = view.javaClass.classLoader
+        runCatching {
+            val compat = Class.forName(MI_BLUR_COMPAT_CLASS, false, classLoader)
+            compat.methods.firstOrNull {
+                it.name == "setPassWindowBlurEnabledCompat" && it.parameterCount == 2 &&
+                    it.parameterTypes[0] == View::class.java &&
+                    it.parameterTypes[1] == Boolean::class.javaPrimitiveType
+            }?.invoke(null, view, true)
+            compat.methods.firstOrNull {
+                it.name == "setMiBackgroundBlurModeCompat" && it.parameterCount == 2 &&
+                    it.parameterTypes[0] == View::class.java &&
+                    it.parameterTypes[1] == Int::class.javaPrimitiveType
+            }?.invoke(null, view, 1)
+        }
+        runCatching {
+            val styleClass = Class.forName(MI_BACKGROUND_STYLE_CLASS, false, classLoader)
+            val method = styleClass.methods.firstOrNull {
+                it.name == "setBackgroundBlurRadius" && it.parameterCount == 4 &&
+                    it.parameterTypes[0] == View::class.java &&
+                    it.parameterTypes[1] == Int::class.javaPrimitiveType &&
+                    it.parameterTypes[2] == Int::class.javaPrimitiveType &&
+                    it.parameterTypes[3] == Int::class.javaPrimitiveType
+            } ?: return@runCatching
+            val previous = volumeMaterialDispatching.get()
+            volumeMaterialDispatching.set(true)
+            try {
+                method.invoke(null, view, radius, smallRadius, largeRadius)
+            } finally {
+                if (previous == null) volumeMaterialDispatching.remove() else volumeMaterialDispatching.set(previous)
+            }
+        }
+    }
 
     private fun iosClockGlassSettings(view: View): btm.m.os4.systemuihook.SoftGlassSettings? {
         if (!btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.isHostedClockView(view)) return null
@@ -11479,7 +11612,11 @@ class HyperSystemUiModule : XposedModule() {
         }.onFailure { error ->
             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "Volume panel classes are deferred until ClassLoader discovery", error)
         }
-        listOf("com.android.systemui.miui.volume.MiuiVolumeDialogView", "com.android.systemui.miui.volume.MiuiVolumeSeekBar").forEach { name ->
+        listOf(
+            "com.android.systemui.miui.volume.MiuiVolumeDialogView",
+            "com.android.systemui.miui.volume.MiuiVolumeSeekBar",
+            "com.android.systemui.miui.volume.MiuiRingerModeLayout\$RingerButtonHelper",
+        ).forEach { name ->
             runCatching { installLoadedVolumePanelHook(classLoader.loadClass(name), preferences) }
         }
         runCatching { installLoadedVolumePanelHook(classLoader.loadClass("com.android.systemui.miui.volume.Util"), preferences) }
@@ -11655,7 +11792,7 @@ class HyperSystemUiModule : XposedModule() {
         canExpand = { slider ->
             val panel = findVolumeLongPressPanel(slider)
             volumeGlassRuntime?.layout?.longPressExpansionEnabled == true && panel != null &&
-                readField(panel, "isControlCenterPanel") != true &&
+                !isVolumePanelControlCenter(panel) &&
                 readField(panel, "expandListener") is View.OnClickListener &&
                 runCatching { panel.javaClass.getMethod("isExpanded").invoke(panel) == false }.getOrDefault(false)
         },
@@ -11685,11 +11822,30 @@ class HyperSystemUiModule : XposedModule() {
                     }.forEach { method ->
                         hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
                             .setId("volume-panel-global-material:style:${method.parameterCount}").intercept { chain ->
-                                val view = chain.getArg(0) as? View
+                                val view = chain.getArg(0) as? View ?: return@intercept chain.proceed()
                                 val forceGlass = volumeGlobalGlassSelected() && softGlassRuntime?.settings?.enabled == true &&
-                                    view != null && (isVolumePanelSurface(view) || stackContainsClass("com.android.systemui.miui.volume."))
+                                    (isVolumePanelSurface(view) || stackContainsClass("com.android.systemui.miui.volume."))
                                 if (!forceGlass) return@intercept chain.proceed()
-                                volumePanelSurfaceRoots.add(view!!)
+                                volumePanelSurfaceRoots.add(view)
+                                if (expandedVolumeGlassActive(view) && volumeMaterialDispatching.get() != true) {
+                                    val token = volumeExpandedGlassTokenFor(view)
+                                    if (token != null) {
+                                        val args = Array<Any?>(method.parameterCount) { chain.getArg(it) }
+                                        if (method.parameterCount == 3) args[2] = token
+                                        if (method.parameterCount >= 9) {
+                                            args[4] = token
+                                            args[5] = token
+                                        }
+                                        view.background = null
+                                        val previous = volumeMaterialDispatching.get()
+                                        volumeMaterialDispatching.set(true)
+                                        try {
+                                            return@intercept chain.proceedWith(args)
+                                        } finally {
+                                            if (previous == null) volumeMaterialDispatching.remove() else volumeMaterialDispatching.set(previous)
+                                        }
+                                    }
+                                }
                                 val previous = volumeMaterialDispatching.get()
                                 volumeMaterialDispatching.set(true)
                                 try { chain.proceed() } finally {
@@ -11711,6 +11867,70 @@ class HyperSystemUiModule : XposedModule() {
                             else chain.proceed()
                         }
                 }
+                val expandedRedirectNames = setOf(
+                    "applyBlendColor",
+                    "applyFlatColor",
+                    "applyFlatColorRoundRect",
+                    "clearMiViewMaterialType",
+                    "setMiBgBlur",
+                    "setMiViewBackgroundStyle",
+                    "setMiViewBackgroundStyleWithProgress",
+                    "setMiViewBlurAndBlendColor",
+                    "setViewBlurForS",
+                    "updateFlatColorRoundRect",
+                )
+                targetClass.declaredMethods.filter {
+                    it.name in expandedRedirectNames && it.parameterTypes.firstOrNull() == View::class.java
+                }.forEach { method ->
+                    hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("volume-panel-expanded-glass:${method.name}:${method.parameterCount}")
+                        .intercept { chain ->
+                            val view = chain.getArg(0) as? View ?: return@intercept chain.proceed()
+                            if (!expandedVolumeGlassActive(view)) return@intercept chain.proceed()
+                            when (method.name) {
+                                "clearMiViewMaterialType" -> null
+                                "applyBlendColor", "applyFlatColor" -> {
+                                    if (!ensureExpandedVolumeGlass(view)) return@intercept chain.proceed()
+                                    null
+                                }
+                                "applyFlatColorRoundRect", "updateFlatColorRoundRect" -> {
+                                    val radius = (chain.getArg(2) as? Float) ?: 0f
+                                    invokeMiBlurOutline(view, radius)
+                                    if (!ensureExpandedVolumeGlass(view)) return@intercept chain.proceed()
+                                    null
+                                }
+                                "setMiBgBlur" -> {
+                                    val radius = (chain.getArg(1) as? Int) ?: 0
+                                    val glassOpen = chain.getArg(2) as? Boolean ?: false
+                                    if (!ensureExpandedVolumeGlass(view)) return@intercept chain.proceed()
+                                    applyExpandedVolumeBlur(view, radius, if (glassOpen) 100 else 50, 500)
+                                    null
+                                }
+                                "setMiViewBackgroundStyle", "setMiViewBackgroundStyleWithProgress" -> {
+                                    if (!applyExpandedVolumeGlass(view)) return@intercept chain.proceed()
+                                    null
+                                }
+                                "setMiViewBlurAndBlendColor" -> {
+                                    if (method.parameterCount == 6) {
+                                        chain.proceed()
+                                        applyExpandedVolumeGlass(view)
+                                        null
+                                    } else {
+                                        if (!ensureExpandedVolumeGlass(view)) return@intercept chain.proceed()
+                                        null
+                                    }
+                                }
+                                "setViewBlurForS" -> {
+                                    val radius = (chain.getArg(1) as? Int) ?: 0
+                                    if (!ensureExpandedVolumeGlass(view)) return@intercept chain.proceed()
+                                    invokeMiBlurOutline(view, radius.toFloat())
+                                    applyExpandedVolumeBlur(view, radius, 50, 500)
+                                    null
+                                }
+                                else -> chain.proceed()
+                            }
+                        }
+                }
             }
             VOLUME_PANEL_CONTROLLER_CLASS -> {
                 targetClass.declaredMethods
@@ -11720,32 +11940,88 @@ class HyperSystemUiModule : XposedModule() {
                             .setExceptionMode(ExceptionMode.PROTECTIVE)
                             .setId("volume-panel:" + method.name + ":" + method.parameterCount)
                             .intercept { chain ->
+                                val expandedState = if (method.name == "updateExpandedH" && method.parameterCount == 3) {
+                                    chain.getArg(0) as? Boolean
+                                } else null
+                                if (expandedState != null) {
+                                    val controlCenter = readField(chain.thisObject, "isControlCenterPanel") == true
+                                    recordVolumePanelState(
+                                        readField(chain.thisObject, "mVolumeView") as? View,
+                                        expandedState,
+                                        controlCenter,
+                                    )
+                                }
                                 val result = chain.proceed()
                                 // Column updates run for every drag tick. Material is already
                                 // handled by View setters; walk corners only on panel lifecycle.
                                 if (!volumeGlobalGlassSelected() || method.name in VOLUME_PANEL_LAYOUT_METHODS) {
                                     applyVolumePanelNativeTuning(chain.thisObject, preferences)
                                 }
+                                if (expandedState != null) {
+                                    val content = readField(chain.thisObject, "mVolumeContentView") as? View
+                                    if (content != null && expandedVolumeGlassActive(content)) {
+                                        applyExpandedVolumeGlass(content)
+                                    }
+                                }
                                 result
                             }
                     }
+                targetClass.declaredMethods.filter {
+                    it.name == "setControlCenterPanel" && it.parameterCount == 1 &&
+                        it.parameterTypes[0] == Boolean::class.javaPrimitiveType
+                }.forEach { method ->
+                    hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("volume-panel:control-center").intercept { chain ->
+                            val controlCenter = chain.getArg(0) as? Boolean ?: false
+                            recordVolumePanelState(
+                                readField(chain.thisObject, "mVolumeView") as? View,
+                                null,
+                                controlCenter,
+                            )
+                            chain.proceed()
+                        }
+                }
                 btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Installed physical volume-panel controller hooks")
             }
             "com.android.systemui.miui.volume.MiuiVolumeDialogView" -> {
                 val ringerStates = java.util.WeakHashMap<View, VolumePanelRingerVisibility>()
-                targetClass.declaredMethods.filter { it.name in setOf("onFinishInflate", "updateFooterVisibility", "onExpandStateUpdated") }.forEach { method ->
+                val methods = setOf("onFinishInflate", "updateFooterVisibility", "onExpandStateUpdated", "updateExpanded", "setControlCenterPanel")
+                targetClass.declaredMethods.filter { it.name in methods }.forEach { method ->
                     hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
                         .setId("volume-panel-buttons:${method.name}").intercept { chain ->
-                            val result = chain.proceed()
-                            val settings = volumeGlassRuntime?.layout ?: VolumePanelLayoutPreferences.read(preferences)
-                            val expanded = runCatching { targetClass.getMethod("isExpanded").invoke(chain.thisObject) as Boolean }.getOrDefault(true)
-                            val controlCenter = readField(chain.thisObject, "isControlCenterPanel") == true
-                            (readField(chain.thisObject, "mRingerModeLayout") as? View)?.let { ringer ->
-                                val state = ringerStates.getOrPut(ringer) { VolumePanelRingerVisibility() }
-                                val visibility = state.resolve(ringer.visibility, method.name != "onExpandStateUpdated", settings.hideRinger, expanded, controlCenter)
-                                if (ringer.visibility != visibility) ringer.visibility = visibility
+                            val dialogView = chain.thisObject as? View
+                            val boolArg = if (method.parameterCount >= 1 && method.parameterTypes[0] == Boolean::class.javaPrimitiveType) {
+                                chain.getArg(0) as? Boolean
+                            } else null
+                            when (method.name) {
+                                "onExpandStateUpdated", "updateExpanded" -> recordVolumePanelState(dialogView, boolArg, null)
+                                "setControlCenterPanel" -> recordVolumePanelState(dialogView, null, boolArg)
                             }
-                            if (settings.hideExpand) (readField(chain.thisObject, "mExpandButton") as? View)?.visibility = View.GONE
+                            val result = chain.proceed()
+                            if (method.name in setOf("onFinishInflate", "updateFooterVisibility", "onExpandStateUpdated")) {
+                                val settings = volumeGlassRuntime?.layout ?: VolumePanelLayoutPreferences.read(preferences)
+                                val expanded = runCatching { targetClass.getMethod("isExpanded").invoke(chain.thisObject) as Boolean }.getOrDefault(true)
+                                val controlCenter = isVolumePanelControlCenter(dialogView)
+                                (readField(chain.thisObject, "mRingerModeLayout") as? View)?.let { ringer ->
+                                    val state = ringerStates.getOrPut(ringer) { VolumePanelRingerVisibility() }
+                                    val visibility = state.resolve(ringer.visibility, method.name != "onExpandStateUpdated", settings.hideRinger, expanded, controlCenter)
+                                    if (ringer.visibility != visibility) ringer.visibility = visibility
+                                }
+                                if (settings.hideExpand) (readField(chain.thisObject, "mExpandButton") as? View)?.visibility = View.GONE
+                            }
+                            result
+                        }
+                }
+            }
+            "com.android.systemui.miui.volume.MiuiRingerModeLayout\$RingerButtonHelper" -> {
+                targetClass.declaredMethods.filter { it.name == "applyExpandedStyle" && it.parameterCount == 0 }.forEach { method ->
+                    hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("volume-panel-expanded-ringer").intercept { chain ->
+                            val result = chain.proceed()
+                            val standard = readField(chain.thisObject, "mStandardView") as? View
+                            if (standard != null && expandedVolumeGlassActive(standard)) {
+                                applyExpandedVolumeGlass(standard)
+                            }
                             result
                         }
                 }
