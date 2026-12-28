@@ -22,11 +22,11 @@ internal class HomeMaterialSettingsStore(private val context: Context) {
     private val local = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
     var settings = readHomeMaterialSettings(local); private set
     fun reload() { settings = readHomeMaterialSettings(local) }
-    fun syncRemote(service: XposedService) {
+    fun syncRemote(service: XposedService, stageNative: Boolean = true) {
         val remote = service.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
         if (remote.contains(KEY_HOME_MATERIAL_ENABLED) || remote.contains(KEY_HOME_DOCK_ICON_ENABLED)) settings = readHomeMaterialSettings(remote)
         write(local, settings); write(remote, settings)
-        stageHomeNativeConfigAsync(context)
+        if (stageNative) stageHomeNativeConfigAsync(context)
     }
     fun update(
         service: XposedService?,

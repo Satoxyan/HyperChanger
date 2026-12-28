@@ -10,14 +10,14 @@ internal class RestartRecommendationTracker(
     private val snapshotValues: (String, SharedPreferences) -> Map<String, *> = { _, prefs -> prefs.all.toMap() },
     private val onChanged: (Set<ScopeApplication>) -> Unit,
 ) : AutoCloseable {
-    private var ignoringChanges = false
+    @Volatile private var ignoringChanges = false
     private val sources = preferences.map { (group, prefs) -> Source(group, prefs) }
 
     private fun snapshot(group: String, prefs: SharedPreferences): Map<String, *> =
         runCatching { snapshotValues(group, prefs) }.getOrElse { prefs.all.toMap() }
 
     private inner class Source(val group: String, val prefs: SharedPreferences) {
-        var snapshot = snapshot(group, prefs)
+        var snapshot: Map<String, *> = emptyMap<String, Any?>()
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
             // A remote load can write hundreds of keys. withoutTracking takes one
             // final baseline, so rebuilding every settings snapshot per key is wasted work.
@@ -50,6 +50,17 @@ internal class RestartRecommendationTracker(
     fun withoutTracking(block: () -> Unit) {
         ignoringChanges = true
         try {
+            block()
+        } finally {
+            sources.forEach { it.snapshot = snapshot(it.group, it.prefs) }
+            ignoringChanges = false
+        }
+    }
+
+    /** Suspend variant allowing remote sync work to run on Dispatchers.IO without blocking UI. */
+    suspend fun <T> withoutTrackingSuspend(block: suspend () -> T): T {
+        ignoringChanges = true
+        return try {
             block()
         } finally {
             sources.forEach { it.snapshot = snapshot(it.group, it.prefs) }
@@ -113,6 +124,7 @@ internal fun restartScopesForPreference(group: String, key: String): Set<ScopeAp
         key.startsWith(WIDGET_SETTINGS_PREFIX) -> setOf(ScopeApplication.PERSONAL_ASSISTANT, ScopeApplication.DESKTOP)
         key.startsWith(ASSISTANT_WIDGET_GLASS_PREFIX) -> setOf(ScopeApplication.PERSONAL_ASSISTANT)
         key.startsWith(SIDEBAR_PREFIX) -> setOf(ScopeApplication.SECURITY_CENTER)
+        key.startsWith(SIDEBAR_TOOLBOX_GLASS_PREFIX) -> setOf(ScopeApplication.SECURITY_CENTER)
         key.startsWith(SIDEBAR_COLUMN_SPACING_PREFIX) -> setOf(ScopeApplication.SECURITY_CENTER)
         key.startsWith(SIDEBAR_SHAPE_PREFIX) -> setOf(ScopeApplication.SECURITY_CENTER)
         key.startsWith(SIDEBAR_APPEARANCE_PREFIX) -> setOf(ScopeApplication.SECURITY_CENTER)
@@ -132,9 +144,15 @@ internal fun restartScopesForPreference(group: String, key: String): Set<ScopeAp
         key == KEY_GMS_QUICK_SHARE_ISLAND -> setOf(ScopeApplication.GOOGLE_PLAY_SERVICES)
         key.startsWith("system_update_") -> setOf(ScopeApplication.SYSTEM_UPDATE)
         key.startsWith("screenrecorder_") -> setOf(ScopeApplication.SCREEN_RECORDER, ScopeApplication.XIAOMI_HEALTH)
+        key == KEY_OS4100_SCREEN_RECORDER_ISLAND -> setOf(ScopeApplication.SYSTEM_UI, ScopeApplication.SCREEN_RECORDER)
+        key == KEY_OS4100_MULTI_APP_VOLUME_OPT -> setOf(ScopeApplication.SYSTEM_UI, ScopeApplication.SOUND_EFFECT)
+        key == KEY_OS4100_HIDE_VOLUME_ENTRY -> setOf(ScopeApplication.SOUND_EFFECT)
+        key == KEY_OS4100_STACKED_SIGNAL_IMPL -> setOf(ScopeApplication.SYSTEM_UI, ScopeApplication.SETTINGS)
         key.contains("music_controls_") -> setOf(ScopeApplication.SUBSCREEN_CENTER)
         key.startsWith("super_xiaoai_") -> setOf(ScopeApplication.SUPER_XIAOAI_IME)
-        key == KEY_REAR_SCREEN_LEFT_SWIPE_ENABLED || key == KEY_REAR_SCREEN_LEFT_SWIPE_PACKAGE ->
+        key.startsWith(SOGOU_IME_XIAOMI_PREFIX) -> setOf(ScopeApplication.SOGOU_IME_XIAOMI)
+        key == KEY_REAR_SCREEN_LEFT_SWIPE_ENABLED || key == KEY_REAR_SCREEN_LEFT_SWIPE_PACKAGE ||
+            key == KEY_REAR_SCREEN_LYRICS ->
             setOf(ScopeApplication.SUBSCREEN_CENTER)
         key == KEY_REAR_MINI_PLAYER_ENABLED -> setOf(ScopeApplication.NETEASE_MUSIC, ScopeApplication.SUBSCREEN_CENTER)
         // Framework scope is not an app restart target; the page requests a manual reboot.

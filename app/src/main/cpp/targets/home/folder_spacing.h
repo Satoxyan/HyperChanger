@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
 
+#include "home_aot_fingerprint.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 namespace folder_spacing {
@@ -20,14 +22,29 @@ inline uint32_t word(std::span<const std::byte> bytes, size_t offset) {
     return value;
 }
 
+struct FullGlassRecord {
+    bool enabled = false;
+    std::array<int32_t, 15> values{100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -100};
+};
+struct ShortcutMenu {
+    int32_t blur = 0, dim = 100;
+    FullGlassRecord glass{};
+    uint32_t color_mode = 0;
+    bool enabled() const { return blur || dim != 100 || glass.enabled || color_mode; }
+};
+
+struct Appearance {
+    int32_t icon_tenths = 0, radius = 0, blur = 0;
+    bool enabled() const { return icon_tenths || radius || blur; }
+};
+
 struct LauncherConfigTail {
     size_t core_size;
     uint32_t widgets = 0;
-    bool folder_background = false;
-    int32_t folder_background_radius = 0;
-    int32_t folder_background_scale = 0;
     int32_t folder_fullscreen_blur = 0;
     uint32_t folder_viewport = 0;
+    Appearance appearance{};
+    ShortcutMenu menu{};
 };
 
 inline LauncherConfigTail read_launcher_config_tail(std::span<const std::byte> bytes) {
@@ -41,51 +58,57 @@ inline LauncherConfigTail read_launcher_config_tail(std::span<const std::byte> b
         || word(bytes, widget + 8) > 7) return tail;
     tail.widgets = word(bytes, widget + 8);
     size_t background_end = widget;
-    const size_t viewport = widget - 12;
+    const size_t menu = widget - 80;
+    if (menu >= core && word(bytes, menu) == 0x554e454d
+        && (word(bytes, menu + 4) == 1 || word(bytes, menu + 4) == 2)) {
+        const auto field = [&](size_t i) { return static_cast<int32_t>(word(bytes, menu + i * 4)); };
+        ShortcutMenu value{field(2), field(3)};
+        const auto flags = word(bytes, menu + 16);
+        value.glass.enabled = flags & 1;
+        value.color_mode = flags >> 1;
+        bool valid = value.blur >= -100 && value.blur <= 100 && value.dim >= 0
+            && value.dim <= 100 && flags <= (field(1) == 1 ? 1u : 7u);
+        for (size_t i = 0; i < 15; ++i) {
+            const auto v = field(i + 5);
+            if (v < (i == 0 ? 0 : i == 11 ? -200 : -100) || v > (i == 11 ? 100 : 200)) valid = false;
+            value.glass.values[i] = v;
+        }
+        if (valid) tail.menu = value;
+        background_end = menu;
+    }
+    const size_t appearance = background_end - 20;
+    if (appearance >= core && word(bytes, appearance) == 0x52504148
+        && word(bytes, appearance + 4) == 1) {
+        const auto field = [&](size_t i) { return static_cast<int32_t>(word(bytes, appearance + i)); };
+        const Appearance value{field(8), field(12), field(16)};
+        if (value.icon_tenths >= -1000 && value.icon_tenths <= 1000
+            && value.radius >= -100 && value.radius <= 100 && value.blur >= -100 && value.blur <= 100)
+            tail.appearance = value;
+        background_end = appearance;
+    }
+    const size_t viewport = background_end - 12;
     if (viewport >= core && word(bytes, viewport) == 0x50564648
         && word(bytes, viewport + 4) == 1 && word(bytes, viewport + 8) <= 3) {
-        tail.folder_viewport = word(bytes, viewport + 8);
+        tail.folder_viewport = word(bytes, viewport + 8) & 2u;
         background_end = viewport;
     }
-    const size_t fullscreen = background_end - 24;
-    if ((fullscreen == core || fullscreen == core + 136)
-        && word(bytes, fullscreen) == 0x47424648 && word(bytes, fullscreen + 4) == 4) {
-        const uint32_t enabled = word(bytes, fullscreen + 8);
-        const int32_t radius = static_cast<int32_t>(word(bytes, fullscreen + 12));
-        const int32_t scale = static_cast<int32_t>(word(bytes, fullscreen + 16));
-        const int32_t blur = static_cast<int32_t>(word(bytes, fullscreen + 20));
-        tail.core_size = fullscreen;
-        if (enabled <= 1 && radius >= -64 && radius <= 96 && scale >= -100 && scale <= 200
-            && blur >= -96 && blur <= 64) {
-            tail.folder_background = enabled == 1;
-            tail.folder_background_radius = radius;
-            tail.folder_background_scale = scale;
-            tail.folder_fullscreen_blur = blur;
-        }
-        return tail;
+    // Strip legacy HFBG records without applying retired options.
+    tail.core_size = background_end;
+    for (const size_t length : {24u, 16u, 12u}) {
+        const size_t start = background_end - length;
+        if ((start != core && start != core + 136) || word(bytes, start) != 0x47424648) continue;
+        const uint32_t version = word(bytes, start + 4);
+        if (length == 24 && version == 4) {
+            const auto blur = static_cast<int32_t>(word(bytes, start + 20));
+            if (blur >= -96 && blur <= 64) tail.folder_fullscreen_blur = blur;
+        } else if (!(length == 16 && version == 3)
+                   && !(length == 12 && (version == 1 || version == 2))) continue;
+        tail.core_size = start;
+        break;
     }
-    const size_t scaled_background = background_end - 16;
-    const int32_t radius = static_cast<int32_t>(word(bytes, scaled_background + 8));
-    const int32_t scale = static_cast<int32_t>(word(bytes, scaled_background + 12));
-    if ((scaled_background == core || scaled_background == core + 136)
-        && word(bytes, scaled_background) == 0x47424648 && word(bytes, scaled_background + 4) == 3
-        && radius >= -64 && radius <= 96 && scale >= -100 && scale <= 200) {
-        tail.core_size = scaled_background;
-        tail.folder_background = true;
-        tail.folder_background_radius = radius;
-        tail.folder_background_scale = scale;
-        return tail;
-    }
-    const size_t background = background_end - 12;
-    const uint32_t version = word(bytes, background + 4);
-    const int32_t value = static_cast<int32_t>(word(bytes, background + 8));
-    if ((background == core || background == core + 136) && word(bytes, background) == 0x47424648
-        && ((version == 1 && value == 1) || (version == 2 && value >= -64 && value <= 96))) {
-        tail.core_size = background;
-        tail.folder_background = true;
-        tail.folder_background_radius = version == 2 ? value : 0;
-    } else {
-        tail.core_size = background_end;
+    if (tail.core_size != core && tail.core_size != core + 136) {
+        tail.appearance = {};
+        tail.menu = {};
     }
     return tail;
 }
@@ -115,10 +138,6 @@ inline Settings read_settings(std::span<const std::byte> bytes) {
     return {word(bytes, extension + 8) != 0, value};
 }
 
-struct FullGlassRecord {
-    bool enabled = false;
-    std::array<int32_t, 15> values{100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -100};
-};
 struct MaterialSettings {
     bool enabled = false;
     std::array<uint32_t, 6> percent{100, 100, 100, 100, 100, 100};
@@ -131,7 +150,7 @@ struct MaterialSettings {
     uint32_t native_dock_height = 150;
     uint32_t native_dock_bottom = 15;
     bool full_glass_present = false;
-    FullGlassRecord desktop_glass, dock_glass;
+    FullGlassRecord desktop_glass, dock_glass, menu_glass;
 };
 
 struct MultiSplitSettings {
@@ -220,7 +239,7 @@ inline MaterialSettings read_material_settings(std::span<const std::byte> bytes)
 
 // Guarded instruction layout from calItemSpacing, rather than a fixed address.
 // The receiver is spilled at FP-8, and both return paths must restore the Dart
-// stack/frame identically. All stores to the vertical gap use tagged offset 0x3b.
+// stack/frame identically. These older layouts use tagged offset 0x3b.
 // Unsupported launcher layouts are refused, leaving the stock code intact.
 inline bool matches_layout(std::span<const uint32_t> code, size_t function_words,
         size_t tail_start, const std::array<size_t, 2> &return_indices) {
@@ -258,5 +277,69 @@ inline bool matches(std::span<const uint32_t> code) {
 
 inline bool matches_9239(std::span<const uint32_t> code) {
     return matches_layout(code, kRelease9239FunctionWords, 68, kRelease9239ReturnIndices);
+}
+// 338 uses the same control flow as 9239 and moves both doubles by four bytes.
+// Keep all receiver accesses and branches exact. Only ignore BL displacements
+// and observed image-specific Thread / object-pool load immediates.
+inline bool matches_338(std::span<const uint32_t> code) {
+    constexpr std::array<uint32_t, kRelease9239FunctionWords> shape{
+        0xa9bf79fd, 0xaa0f03fd, 0xd10041ef, 0xf81f83a1, 0xf9403f40, 0xf955b800,
+        0x6b16001f, 0x54000181, 0xf9403f40, 0xf9508c00, 0xf9402370, 0x6b10001f,
+        0x54000061, 0xf97ceb62, 0x9452c6a2, 0xf97cef70, 0xf90001f0, 0xf9402b64,
+        0x9409506b, 0xb84e7001, 0x8b1c8021, 0x37200101, 0xf85f83a0, 0xf804701f,
+        0xf803f01f, kReturnStart, 0xaa1d03ef, 0xa8c179fd, 0xd65f03c0, 0xf85f83a0,
+        0xf9403f41, 0xf955f021, 0x6b16003f, 0x540001a1, 0xf9403f40, 0xf9508c00,
+        0xf9402370, 0x6b10001f, 0x54000061, 0xf97ceb62, 0x9452c688, 0x91402770,
+        0xf9411e10, 0xf90001f0, 0xf9402b64, 0x94095050, 0xf9403f40, 0xf955f000,
+        0x6b16001f, 0x540001a1, 0xf9403f40, 0xf9508c00, 0xf9402370, 0x6b10001f,
+        0x54000061, 0xf97ceb62, 0x9452c678, 0x91402770, 0xf9411e10, 0xf90001f0,
+        0xf9402b64, 0x94095040, 0xb842f001, 0x8b1c8021, 0x944322b5, 0xf841b001,
+        0xf100103f, 0x540000e1, 0xf85f83a0, 0x1e641001, 0x1e651000, 0xfc047001,
+        0xfc03f000, 0x1400000f, 0xf85f83a0, 0x1e641001, 0x97fe9aff, 0x372000c0,
+        0xf85f83a1, 0x1e641000, 0xf804703f, 0xfc03f020, 0x14000006, 0xf85f83a1,
+        0x91406771, 0xfd476220, 0xfc047020, 0xfc03f020, kReturnStart,
+        0xaa1d03ef, 0xa8c179fd, 0xd65f03c0,
+    };
+    if (code.size() < shape.size()) return false;
+    for (size_t i = 0; i < shape.size(); ++i) {
+        uint32_t mask = UINT32_MAX;
+        if ((shape[i] >> 26) == 0x25) mask = 0xfc000000;
+        else switch (i) {
+            case 5: case 9: case 13: case 15: case 31: case 35: case 39:
+            case 42: case 47: case 51: case 55: case 58: case 84: case 85:
+                mask = 0xffc003ff;
+        }
+        if ((code[i] & mask) != (shape[i] & mask)) return false;
+    }
+    return true;
+}
+
+// 8.01.03.1383 has the short pair of exits but still writes the gap at +0x3f.
+// Check the entire function, including its two receiver stores and both epilogues.
+inline bool matches_8_01_03_1383(std::span<const uint32_t> code) {
+    if (code.size() < kFunctionWords || code[24] != 0xf803f01f ||
+        code[70] != 0xfc03f020) return false;
+    return home_compatibility::fingerprint(code.first(kFunctionWords), true) == 0x173bed5b20d05d51ULL;
+}
+
+struct SpacingLayout {
+    size_t words;
+    std::array<size_t, 2> returns;
+    bool shifted;
+};
+inline std::optional<SpacingLayout> identify_spacing(std::span<const uint32_t> code) {
+    if (matches(code)) return SpacingLayout{kFunctionWords, kReturnIndices, false};
+    if (matches_8_01_03_1383(code)) return SpacingLayout{kFunctionWords, kReturnIndices, true};
+    if (matches_338(code)) return SpacingLayout{kRelease9239FunctionWords, kRelease9239ReturnIndices, true};
+    if (matches_9239(code)) return SpacingLayout{kRelease9239FunctionWords, kRelease9239ReturnIndices, false};
+    return {};
+}
+
+template<typename Match>
+void scan_spacing(std::span<const uint32_t> code, Match match) {
+    for (size_t i = 0; i + kFunctionWords <= code.size(); ++i) {
+        if (code[i] != 0xa9bf79fd) continue;
+        if (const auto layout = identify_spacing(code.subspan(i)); layout && !match(i, *layout)) return;
+    }
 }
 } // namespace folder_spacing

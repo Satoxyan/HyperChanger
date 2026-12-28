@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
 #include "home_effects.h"
+#include "home_aot_fingerprint.h"
+#include "home_compatibility.h"
+#include "home_native_dock.h"
 #include <array>
 #include <span>
 #include <vector>
@@ -116,12 +119,61 @@ inline constexpr auto kRelease9239LightCallShape = [] {
     shape[12] = 0xf941ac84;
     return shape;
 }();
+inline constexpr auto kRelease338ConstructorShape = [] {
+    auto shape = kRelease9239ConstructorShape;
+    shape[3] = 0xf962f364;
+    return shape;
+}();
+inline constexpr auto kRelease338FactoryTailShape = [] {
+    auto shape = kRelease9239FactoryTailShape;
+    shape[7] = 0xf85e03a2;
+    return shape;
+}();
+inline constexpr auto kRelease338DarkCallShape = [] {
+    auto shape = kRelease9239DarkCallShape;
+    shape[7] = 0x91422371;
+    shape[8] = 0xfd46e623;
+    shape[11] = 0x9143f364;
+    shape[12] = 0xf9453484;
+    return shape;
+}();
+inline constexpr auto kRelease338LightCallShape = [] {
+    auto shape = kRelease9239LightCallShape;
+    shape[7] = 0x9140a371;
+    shape[8] = 0xfd456223;
+    shape[11] = 0x9143f364;
+    shape[12] = 0xf9453484;
+    return shape;
+}();
+// 8.01.03.1383 adds a pool load before the existing scalar stores.
+// Both builders still save state at FP-8 and call the same factory.
+inline constexpr auto kRelease8_01_03_1383FactoryTailShape = [] {
+    auto shape = kRelease338FactoryTailShape;
+    shape[10] = 0xfc5283a4;
+    return shape;
+}();
+inline constexpr std::array<uint32_t, 17> kRelease8_01_03_1383DarkCallShape{
+    0x4ea21c40, 0xf85d83a2, 0xaa0103e3, 0xf85d03a5, 0xf85f03a6, 0xf85e03a7,
+    0xaa1603e1, 0x6e211c21, 0x91423f71, 0xfd403223, 0x6e251ca5, 0x91441364,
+    0xf946d884, 0x94000005, 0xaa1d03ef, 0xa8c179fd, 0xd65f03c0,
+};
+inline constexpr auto kRelease8_01_03_1383LightCallShape = [] {
+    auto shape = kRelease8_01_03_1383DarkCallShape;
+    shape[8] = 0x9140b371;
+    shape[9] = 0xfd476a23;
+    shape[13] = 0x97fffaf5;
+    return shape;
+}();
 struct Profile {
     uintptr_t v7, constructor, factory_tail, factory_call;
     uintptr_t dark_call, dark_return, light_call, light_return, factory;
     std::array<uint32_t, 17> dark_shape, light_shape;
     const std::array<uint32_t, 286> *constructor_shape = &kConstructorShape;
     const std::array<uint32_t, 22> *factory_tail_shape = &kFactoryTailShape;
+    uint32_t widget_class = 0;
+    size_t store_shift = 0;
+    uint64_t constructor_hash = 0;
+    size_t constructor_words = 0;
 };
 inline constexpr std::array kProfiles{
     Profile{kV7Rva, kConstructorRva, 0x117a1cc, kFactoryCallRva,
@@ -133,7 +185,16 @@ inline constexpr std::array kProfiles{
     Profile{0x17f9720, 0x10d5630, 0x10d5500, 0x10d5544,
         0x10d4c7c, 0x10d4cb4, 0x10d600c, 0x10d6044, 0x10d4cc4,
         kRelease9239DarkCallShape, kRelease9239LightCallShape,
-        &kRelease9239ConstructorShape, &kRelease9239FactoryTailShape},
+        &kRelease9239ConstructorShape, &kRelease9239FactoryTailShape, 0x22b1},
+    Profile{0x1a0405c, 0x1384094, 0x1383f64, 0x1383fa8,
+        0x13836e4, 0x138371c, 0x1384aa0, 0x1384ad8, 0x138372c,
+        kRelease338DarkCallShape, kRelease338LightCallShape,
+        &kRelease338ConstructorShape, &kRelease338FactoryTailShape, 0x24a9},
+    Profile{0x1afe050, 0x143ad64, 0x143ac34, 0x143ac78,
+        0x143a3b0, 0x143a3e8, 0x143b7f0, 0x143b828, 0x143a3f8,
+        kRelease8_01_03_1383DarkCallShape, kRelease8_01_03_1383LightCallShape,
+        &kConstructorShape, &kRelease8_01_03_1383FactoryTailShape, 0x2590, 2,
+        0x9c6c7e6a24980014ULL, 301},
 };
 // Only PC-relative BL displacements vary; pool offsets and every field write
 // are exact for the supplied 8583 image. Other versions fail closed.
@@ -145,6 +206,69 @@ inline bool matches(std::span<const uint32_t> code, std::span<const uint32_t> sh
     }
     return true;
 }
+struct Locations {
+    home_compatibility::MatchStatus status = home_compatibility::MatchStatus::missing;
+    const Profile *profile = nullptr;
+    uintptr_t constructor = 0, factory_call = 0, dark_return = 0, light_return = 0;
+};
+
+// Resolve the constructor, factory and both callers independently. Their
+// distances from the V7 getter vary when the AOT compiler reorders functions.
+template<class Ranges, class Read>
+Locations locate(const Ranges &ranges, Read read) {
+    using namespace home_compatibility;
+    struct Found { Result ctor, tail, dark, light; };
+    std::array<Found, kProfiles.size()> found{};
+    for (const auto &range : ranges) {
+        for (size_t i = 0; i < range.words.size(); ++i) {
+            const auto word = range.words[i];
+            if (word != kConstructorShape[0] && word != kFactoryTailShape[0]
+                && word != kDarkCallShape[0] && word != kLightCallShape[0]) continue;
+            const auto at = range.address + i * 4;
+            const auto code = range.words.subspan(i);
+            for (size_t j = 0; j < kProfiles.size(); ++j) {
+                auto &f = found[j];
+                const auto &p = kProfiles[j];
+                if (p.constructor_hash) {
+                    // Full 8.01.03.1383 constructor through RET. Its 15 store
+                    // opcodes still match the original shape after store_shift.
+                    if (code.size() >= p.constructor_words && code[0] == 0xa9bf79fd &&
+                        code[2] == 0xf9402369 && code[3] == 0xf962fb68 &&
+                        fingerprint(code.first(p.constructor_words), true) == p.constructor_hash)
+                        f.ctor.add(at);
+                } else if (matches(code, *p.constructor_shape)) f.ctor.add(at);
+                if (matches(code, *p.factory_tail_shape)) f.tail.add(at);
+                if (matches(code, p.dark_shape)) f.dark.add(at);
+                if (matches(code, p.light_shape)) f.light.add(at);
+            }
+        }
+    }
+    Locations result;
+    for (size_t j = 0; j < kProfiles.size(); ++j) {
+        const auto &f = found[j];
+        const auto &p = kProfiles[j];
+        if (f.ctor.status == MatchStatus::missing || f.tail.status == MatchStatus::missing ||
+            f.dark.status == MatchStatus::missing || f.light.status == MatchStatus::missing) continue;
+        if (f.ctor.status != MatchStatus::unique || f.tail.status != MatchStatus::unique ||
+            f.dark.status != MatchStatus::unique || f.light.status != MatchStatus::unique)
+            return {MatchStatus::ambiguous};
+        const auto factory_call = f.tail.offset + (p.factory_call - p.factory_tail);
+        const auto dark = f.dark.offset + (p.dark_return - p.dark_call);
+        const auto light = f.light.offset + (p.light_return - p.light_call);
+        const auto target = [&](uintptr_t pc) -> uintptr_t {
+            const auto code = read(pc, 1);
+            if (code.empty() || (code[0] >> 26) != 0x25) return 0;
+            return home_native_dock::call_target(pc, code[0]);
+        };
+        const auto factory = target(dark - 4);
+        if (!factory || target(light - 4) != factory || target(factory_call) != f.ctor.offset ||
+            factory_call - factory != p.factory_call - p.factory) continue;
+        if (result.profile) return {MatchStatus::ambiguous};
+        result = {MatchStatus::unique, &p, f.ctor.offset, factory_call, dark, light};
+    }
+    return result;
+}
+
 struct Field { size_t index, parameter; uint32_t reg, offset; };
 inline constexpr std::array<Field, 15> kFields{{
     {14, 10, 6, 7},
@@ -197,7 +321,33 @@ inline std::vector<uint32_t> island_program(uintptr_t pc, uintptr_t data,
     const size_t light=c.size(); c.push_back(0);
     adr(data);
     const size_t choose=c.size(); c.push_back(0);
-    const size_t dock=c.size(); adr(data+40);
+    const size_t dock=c.size();
+    // The verified widget profiles spill _DockGlassWidgetState at FP-8 in the
+    // dark/light builder. Only inspect that frame for verified profiles.
+    literal(data+104, 0x58000011); // expected widget class id (zero on older builds)
+    const size_t legacy=c.size(); c.push_back(0);
+    c.push_back(0xf94003b0); // factory FP
+    c.push_back(0xf9400210); // builder FP
+    c.push_back(0xf85f8210); // ldur x16,[x16,#-8] (state)
+    c.push_back(0xb840b210); // ldur w16,[x16,#0xb] (widget)
+    c.push_back(0x8b1c8210); // add x16,x16,x28,lsl #32
+    c.push_back(0xf81f0ff0); // str x16,[sp,#-16]!
+    c.push_back(0xf85ff210); // ldur x16,[x16,#-1]
+    c.push_back(0xd34c7e10); // ubfx x16,x16,#12,#20
+    c.push_back(0xca110211);
+    c.push_back(0xf84107f0); // ldr x16,[sp],#16
+    const size_t other=c.size(); c.push_back(0);
+    c.push_back(0xf840b210); // unboxed widget field at +0xb
+    literal(data+112, 0x58000011);
+    c.push_back(0xca110211);
+    const size_t normal=c.size(); c.push_back(0);
+    adr(data+120);
+    const size_t menu=c.size(); c.push_back(0);
+    const size_t regular=c.size(); adr(data+40);
+    branch(legacy,regular,0xb4000011);
+    branch(other,regular,0xb5000011);
+    branch(normal,regular,0xb5000011);
+    c[menu]=0x14000000 | static_cast<uint32_t>(c.size()-menu);
     const size_t selected=c.size();
     c[choose]=0x14000000 | static_cast<uint32_t>(selected-choose);
     branch(dark,dock,0xb4000011); branch(light,dock,0xb4000011);

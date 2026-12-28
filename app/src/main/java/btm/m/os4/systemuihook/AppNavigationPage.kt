@@ -1,5 +1,8 @@
 package btm.m.os4.systemuihook
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+
 import android.content.SharedPreferences
 import androidx.compose.animation.*
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -79,9 +82,9 @@ import btm.m.liquidglass.NavigationBadgeSettings
 import btm.m.liquidglass.NavigationOffsetSettings
 import btm.m.liquidglass.NavigationScaleSettings
 import btm.m.liquidglass.NavigationCornerSettings
+import btm.m.liquidglass.NavigationLiquidGlassVersionSettings
 import btm.m.liquidglass.NavigationMaterialSettings
 import btm.m.liquidglass.hook.WeChatAvatarRadiusSettings
-import btm.m.liquidglass.hook.WeChatChatSettings
 import btm.m.liquidglass.rememberMomentumPredictiveBack
 import btm.m.liquidglass.momentumBackTransform
 import kotlin.math.roundToInt
@@ -163,7 +166,7 @@ internal fun AppNavigationPage(back: () -> Unit) {
     // Membership changes only on entry/refresh; preference notifications still update switches.
     val (enabledApps, disabledApps) = remember(installedApps, store, installationRevision) {
         installedApps.partition { item ->
-            ScopedSettings.getBoolean(store.preferences, item.packageName, ScopedSettings.KEY_ENABLED, true)
+            ScopedSettings.getBoolean(store.preferences, item.packageName, ScopedSettings.KEY_ENABLED, ScopedSettings.DEFAULT_BAR_ENABLED)
         }
     }
     val query = searchQuery.trim()
@@ -364,7 +367,7 @@ internal fun AppNavigationPage(back: () -> Unit) {
                     AppList(listPadding, scroll, 112) {
                         if (!gridMode) {
                             item {
-                                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                                     AppNavigationOffsetPreferences(store.preferences, service)
                                     SharedViewArrowPreference(
                                         title = tr("navMaterialTitle", "底部导航栏材质参数调整"),
@@ -376,7 +379,7 @@ internal fun AppNavigationPage(back: () -> Unit) {
                         }
                         if (query.isNotEmpty() && visibleApps.isEmpty()) {
                             item {
-                                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                                     BasicComponent(title = if (matches == null) tr("category_search_loading", "正在搜索…")
                                         else tr("appNavigationSearchEmpty", "没有找到匹配的应用"))
                                 }
@@ -474,7 +477,7 @@ internal fun AppNavigationPage(back: () -> Unit) {
                         }
                         if (gridMode) {
                             item {
-                                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                                     AppNavigationOffsetPreferences(store.preferences, service)
                                     SharedViewArrowPreference(
                                         title = tr("navMaterialTitle", "底部导航栏材质参数调整"),
@@ -484,7 +487,7 @@ internal fun AppNavigationPage(back: () -> Unit) {
                             }
                         }
                         item {
-                            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                                 SharedViewArrowPreference(
                                     title = tr("appNavigationDisabledApps", "未启用的应用"),
                                     onClick = {
@@ -495,7 +498,7 @@ internal fun AppNavigationPage(back: () -> Unit) {
                             }
                         }
                         item {
-                            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                                 SharedViewArrowPreference(
                                     title = tr("appNavigationUninstalledApps", "未安装的应用"),
                                     onClick = {
@@ -686,7 +689,7 @@ private fun UninstalledNavigationAppsPage(apps: List<AppNavItem>, back: () -> Un
     AppPage(tr("appNavigationUninstalledApps", "未安装的应用"), back) { padding, scroll ->
         AppList(padding, scroll, 28) {
             items(apps, key = { it.packageName }) { item ->
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     BasicComponent(
                         title = tr(item.name, item.name),
                         summary = item.packageName,
@@ -826,11 +829,11 @@ private fun AppNavigationCard(
     val prefs = store.preferences
     val density = LocalDensity.current
     val squircle = isSquircleEnabled()
-    val cornerPx = with(density) { 22.5.dp.toPx() }
+    val cornerPx = with(density) { 26.dp.toPx() }
     val layer = rememberGraphicsLayer()
     var cardCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var enabled by remember(item.packageName, revision, service) {
-        mutableStateOf(ScopedSettings.getBoolean(prefs, item.packageName, ScopedSettings.KEY_ENABLED, true))
+        mutableStateOf(ScopedSettings.getBoolean(prefs, item.packageName, ScopedSettings.KEY_ENABLED, ScopedSettings.DEFAULT_BAR_ENABLED))
     }
 
     fun unscaledBoundsOf(coords: LayoutCoordinates?): Rect? {
@@ -874,9 +877,9 @@ private fun AppNavigationCard(
         Card(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(22.5.dp))
+                .clip(RoundedCornerShape(26.dp))
                 .clickable { onOpen(source) },
-            cornerRadius = 22.5.dp,
+            cornerRadius = 26.dp,
             insideMargin = PaddingValues(14.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -916,8 +919,11 @@ private fun AppNavigationCard(
 private fun AppNavigationSettings(appItem: AppNavItem, store: AppNavigationSettingsStore, service: XposedService?, onChanged: () -> Unit, openMaterial: () -> Unit, back: () -> Unit) {
     val prefs = store.preferences
     val enabledKey = ScopedSettings.key(appItem.packageName, ScopedSettings.KEY_ENABLED)
-    var enabled by remember(appItem.packageName, service) { mutableStateOf(ScopedSettings.getBoolean(prefs, appItem.packageName, ScopedSettings.KEY_ENABLED, true)) }
+    var enabled by remember(appItem.packageName, service) { mutableStateOf(ScopedSettings.getBoolean(prefs, appItem.packageName, ScopedSettings.KEY_ENABLED, ScopedSettings.DEFAULT_BAR_ENABLED)) }
     var styleIndex by remember(appItem.packageName, service) { mutableIntStateOf(NavigationStyle.fromPreference(ScopedSettings.getString(prefs, appItem.packageName, NavigationStyle.PREFERENCE_KEY, NavigationStyle.DEFAULT_VALUE)).ordinal) }
+    var liquidGlassVersionIndex by remember(appItem.packageName, service) {
+        mutableIntStateOf(NavigationLiquidGlassVersionSettings.read(prefs, appItem.packageName).ordinal)
+    }
     var labelIndex by remember(appItem.packageName, service) { mutableIntStateOf(LabelMode.fromPreference(ScopedSettings.getLabelMode(prefs, appItem.packageName)).ordinal) }
     var colorIndex by remember(appItem.packageName, service) { mutableIntStateOf(AppColorMode.fromPreference(ScopedSettings.getString(prefs, appItem.packageName, ScopedSettings.KEY_COLOR_MODE, AppColorMode.DEFAULT_VALUE)).ordinal) }
     var accentColor by remember(appItem.packageName, service) { mutableIntStateOf(NavigationAccentSettings.getColor(prefs, appItem.packageName)) }
@@ -941,7 +947,7 @@ private fun AppNavigationSettings(appItem: AppNavItem, store: AppNavigationSetti
     ) { padding, scroll ->
         AppList(padding, scroll, 28) {
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     SwitchPreference(
                         title = tr("appNavigationEnableBar", "启用自定义底部导航栏"),
                         checked = enabled,
@@ -954,36 +960,22 @@ private fun AppNavigationSettings(appItem: AppNavItem, store: AppNavigationSetti
                     )
                 }
             }
-            if (appItem.packageName == "com.tencent.mm") {
-                item {
-                    Group(tr("wechatChatAppearance", "聊天界面")) {
-                        for (surface in WeChatChatSettings.Surface.entries) {
-                            var checked by remember(surface, prefs, service) {
-                                mutableStateOf(WeChatChatSettings.enabled(prefs, surface))
-                            }
-                            SwitchPreference(
-                                title = when (surface) {
-                                    WeChatChatSettings.Surface.TITLE ->
-                                        tr("wechatFloatingChatTitle", "悬浮标题栏")
-                                    WeChatChatSettings.Surface.COMPOSER ->
-                                        tr("wechatFloatingChatComposer", "悬浮输入框")
-                                },
-                                checked = checked,
-                                onCheckedChange = { value ->
-                                    checked = value
-                                    WeChatChatSettings.save(prefs, service, surface, value)
-                                    onChanged()
-                                },
-                            )
-                        }
-                    }
-                }
-            }
             item {
                 PortalAppearanceVisibility(enabled) {
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Group(tr("外观调整", "外观调整")) {
                             OverlayDropdownPreference(title = tr("导航栏样式", "导航栏样式"), items = NavigationStyle.entries.map { tr(it.displayName, it.displayName) }, selectedIndex = styleIndex) { value -> styleIndex = value; store.edit(service) { putString(ScopedSettings.key(appItem.packageName, NavigationStyle.PREFERENCE_KEY), NavigationStyle.entries[value].preferenceValue) }; onChanged() }
+                            PortalAppearanceVisibility(NavigationStyle.entries.getOrNull(styleIndex) == NavigationStyle.LIQUID_GLASS) {
+                                OverlayDropdownPreference(
+                                    title = tr("app_liquid_glass_version", "Liquid Glass 版本"),
+                                    items = AppLiquidGlassVersion.entries.map { tr(it.labelKey, it.id) },
+                                    selectedIndex = liquidGlassVersionIndex,
+                                ) { value ->
+                                    liquidGlassVersionIndex = value
+                                    NavigationLiquidGlassVersionSettings.save(prefs, service, appItem.packageName, AppLiquidGlassVersion.entries[value])
+                                    onChanged()
+                                }
+                            }
                             OverlayDropdownPreference(title = tr("标签显示方式", "标签显示方式"), items = LabelMode.entries.map { tr(it.displayName, it.displayName) }, selectedIndex = labelIndex) { value -> labelIndex = value; store.edit(service) { putString(ScopedSettings.key(appItem.packageName, ScopedSettings.KEY_LABEL_MODE), LabelMode.entries[value].preferenceValue) }; onChanged() }
                             OverlayDropdownPreference(title = tr("颜色模式", "颜色模式"), items = AppColorMode.entries.map { tr(it.displayName, it.displayName) }, selectedIndex = colorIndex) { value -> colorIndex = value; store.edit(service) { putString(ScopedSettings.key(appItem.packageName, ScopedSettings.KEY_COLOR_MODE), AppColorMode.entries[value].preferenceValue) }; onChanged() }
                             PortalAppearanceVisibility(hyperFloating || hyperDocked) {
@@ -1259,9 +1251,14 @@ internal fun NavigationAccentDialog(
     title: String = tr("底部导航栏强调色", "底部导航栏强调色"),
 ) {
     var draftColor by remember(show, initialColor) { mutableIntStateOf(initialColor) }
-    WindowDialog(show = show, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(title, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
+    AppMochiSheet(show = show, onDismissRequest = onDismiss) {
+        AppMochiSheetHeader(
+            title = title,
+            onClose = onDismiss,
+            onConfirm = { onSave(draftColor) },
+            confirmLabel = tr("保存", "保存"),
+        )
+        AppMochiSheetContent(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ColorPalette(
                 color = ComposeColor(draftColor or 0xFF000000.toInt()),
                 onColorChanged = { draftColor = it.toArgb() or 0xFF000000.toInt() },
@@ -1269,10 +1266,6 @@ internal fun NavigationAccentDialog(
             )
             GlassDialogButton(onClick = { draftColor = defaultColor }, modifier = Modifier.fillMaxWidth()) {
                 Text(tr("恢复默认", "恢复默认"))
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onDismiss, Modifier.weight(1f)) { Text(tr("取消", "取消")) }
-                GlassDialogButton({ onSave(draftColor) }, Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("保存", "保存")) }
             }
         }
     }

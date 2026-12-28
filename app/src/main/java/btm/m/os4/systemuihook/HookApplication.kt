@@ -7,9 +7,28 @@ import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 class HookApplication : Application(), XposedServiceHelper.OnServiceListener {
     internal val nativeBoseSupport by lazy { NativeBoseSupportStore(this) }
+    private val pendingVersions = MutableStateFlow<Map<RequiredVersion, AppVersion?>>(emptyMap())
+    internal val versionIssues = pendingVersions.asStateFlow()
+    internal val versionChecks = FeatureVersionChecks(
+        lookup = { it.installed(packageManager) },
+        report = { target, installed -> pendingVersions.update { it + (target to installed) } },
+    )
+
+    internal fun dismissVersionIssues() {
+        pendingVersions.value = emptyMap()
+    }
+
+    internal fun checkFeatureVersions() {
+        versionChecks.recheck(getSharedPreferences(REMOTE_PREFERENCE_GROUP, MODE_PRIVATE)) { key ->
+            runCatching {
+                service.value?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)?.edit()?.putBoolean(key, false)?.apply()
+            }.onFailure { ModuleLog.w("FeatureVersions", "Could not disable $key remotely", it) }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -31,6 +50,12 @@ class HookApplication : Application(), XposedServiceHelper.OnServiceListener {
             runCatching {
                 AppGlassMaterialSettings.sync(getSharedPreferences(REMOTE_PREFERENCE_GROUP, MODE_PRIVATE),
                     service.getRemotePreferences(REMOTE_PREFERENCE_GROUP))
+                AppLiquidGlassVersionSettings.sync(getSharedPreferences(REMOTE_PREFERENCE_GROUP, MODE_PRIVATE),
+                    service.getRemotePreferences(REMOTE_PREFERENCE_GROUP))
+                btm.m.liquidglass.NavigationLiquidGlassVersionSettings.syncPreferences(
+                    getSharedPreferences(REMOTE_PREFERENCE_GROUP, MODE_PRIVATE),
+                    service.getRemotePreferences(REMOTE_PREFERENCE_GROUP),
+                )
             }.onFailure { ModuleLog.w("AppGlassMaterial", "Could not sync app glass material", it) }
             runCatching { CameraVersionCompatibility.enforce(this, service) }
                 .onFailure { ModuleLog.w("CameraCompat", "Could not enforce camera compatibility", it) }
@@ -48,6 +73,8 @@ class HookApplication : Application(), XposedServiceHelper.OnServiceListener {
                 .onFailure { ModuleLog.w("WidgetGlass", "Could not sync widget settings", it) }
             runCatching { SidebarSettingsStore(this).syncRemote(service) }
                 .onFailure { ModuleLog.w("Sidebar", "Could not sync sidebar settings", it) }
+            runCatching { SidebarToolboxGlassSettingsStore(this).syncRemote(service) }
+                .onFailure { ModuleLog.w("SidebarToolboxGlass", "Could not sync sidebar toolbox glass settings", it) }
             runCatching { SidebarAppearanceSettingsStore(this).syncRemote(service) }
                 .onFailure { ModuleLog.w("SidebarAppearance", "Could not sync sidebar appearance settings", it) }
             runCatching { SidebarShapeSettingsStore(this).syncRemote(service) }
@@ -72,6 +99,12 @@ class HookApplication : Application(), XposedServiceHelper.OnServiceListener {
                 .onFailure { ModuleLog.w("ModuleSafety", "Could not sync safety settings", it) }
             runCatching { CustomDepthWallpaperSettingsStore(this).syncRemote(service) }
                 .onFailure { ModuleLog.w("CustomDepthWallpaper", "Could not sync custom depth wallpaper settings", it) }
+            runCatching { VideoDepthSettingsStore(this).syncRemote(service) }
+                .onFailure { ModuleLog.w("VideoDepth", "Could not sync video depth settings", it) }
+            runCatching { DynamicWallpaperPortSettingsStore(this).syncRemote(service) }
+                .onFailure { ModuleLog.w("DynamicWallpaperPort", "Could not sync dynamic wallpaper port settings", it) }
+            runCatching { InteractiveWallpaperRemote.publish(this, service) }
+                .onFailure { ModuleLog.w("InteractiveWallpaper", "Could not sync interactive wallpaper", it) }
             runCatching { HyperMusicCoverSettingsStore(this).syncRemote(service) }
                 .onFailure { ModuleLog.w("HyperMusicCover", "Could not sync music settings", it) }
             runCatching { LockscreenCapsuleNotificationSettingsStore(this).syncRemote(service) }
@@ -82,6 +115,8 @@ class HookApplication : Application(), XposedServiceHelper.OnServiceListener {
                 .onFailure { ModuleLog.w("LockscreenDepth", "Could not sync forced clock depth", it) }
             runCatching { MusicLockscreenSettingsStore(this).syncRemote(service) }
                 .onFailure { ModuleLog.w("HyperMusicCover", "Could not sync music lockscreen master", it) }
+            runCatching { RearScreenLyricsSettingsStore(this).syncRemote(service) }
+                .onFailure { ModuleLog.w("RearScreenLyrics", "Could not sync rear screen lyrics settings", it) }
             runCatching { ScreenshotSettings.syncRemote(this, service) }
                 .onFailure { ModuleLog.w("Screenshot", "Could not sync screenshot settings", it) }
         }, "hc-remote-sync").start()

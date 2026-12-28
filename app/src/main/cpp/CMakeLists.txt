@@ -13,14 +13,16 @@ target_link_libraries(hyperchanger_dock PRIVATE android binder_ndk log dl)
 
 add_library(hyperchanger_folder SHARED
     folder_entry.cpp
+    targets/home/home_compatibility_probe.cpp
     targets/home/dock_native_reveal.cpp
     targets/home/dock_reveal_capture_arm64.S
     targets/home/widgets/widget_capabilities.cpp
     targets/home/widgets/widget_support_arm64.S
     targets/home/folder_spacing.cpp
     targets/home/folder_spacing_arm64.S
-    targets/home/folder_pagination_arm64.S
-    targets/home/folder_background_arm64.S
+    targets/home/folder_blur_arm64.S
+    targets/home/home_appearance_arm64.S
+    targets/home/shortcut_nomask_arm64.S
     targets/home/home_launch_tilt.cpp)
 target_include_directories(hyperchanger_folder PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(hyperchanger_folder PRIVATE cxx_std_20)

@@ -3,6 +3,9 @@
 package btm.m.os4.systemuihook
 
 import android.content.Context
+import btm.m.os4.systemuihook.newnotificationcenter.completeImmersiveNotificationExtensionsPreset
+import btm.m.os4.systemuihook.newnotificationcenter.completeImmersiveNotificationMotionPreset
+import btm.m.os4.systemuihook.newnotificationcenter.completeIosNotificationBottomTextPreset
 import btm.m.os4.systemuihook.newnotificationcenter.completeIosNotificationExpansionPreset
 import btm.m.os4.systemuihook.newnotificationcenter.completeIosNotificationWidgetPreset
 import btm.m.os4.systemuihook.newnotificationcenter.completeIosNotificationRefractionPreset
@@ -64,7 +67,9 @@ private val MODULE_PRESET_IMAGE_KEYS = setOf(
 )
 
 private fun isExcludedFromModulePreset(key: String): Boolean =
-    key in MODULE_PRESET_IMAGE_KEYS || key.startsWith("custom_depth_wallpaper_")
+    key in MODULE_PRESET_IMAGE_KEYS ||
+        key.startsWith("custom_depth_wallpaper_") ||
+        key in DYNAMIC_WALLPAPER_PRESET_EXCLUDED_KEYS
 
 object ModulePresetCodec {
     data class ExportedFile(val name: String, val bytes: ByteArray)
@@ -96,8 +101,13 @@ object ModulePresetCodec {
                 completeAppInterfaceStylePreset(values)
                 ModuleHomeIconStyleSettings.completePreset(values)
                 completeAppGlassMaterialPreset(values)
+                AppLiquidGlassVersionSettings.completePreset(values)
+                btm.m.liquidglass.NavigationLiquidGlassVersionSettings.completePreset(values)
                 completeStackedMobileCornerPreset(values)
                 completeStatusBarSecondsPreset(values)
+                completeGestureHandleBlurPreset(values)
+                StatusBarClockSettings.completePreset(values)
+                StatusBarClockLayoutSettings.completePreset(values)
                 ScreenshotSettings.completePreset(values)
                 MiSmartCardSettings.completePreset(values)
                 completeStatusBarLeftIconsPreset(values)
@@ -115,27 +125,35 @@ object ModulePresetCodec {
                 completeControlCenterTopContentPreset(values)
                 completeControlCenterTopButtonsPlacementPreset(values)
                 completeControlCenterTopButtonsGeometryPreset(values)
-                MultiSmallIslandSettings.completePreset(values)
+                MultiSmallIslandSettings.removeFromPreset(values)
+                PowerMenuSettings.completePreset(values)
                 completeCapsuleNotificationPreset(values)
                 completeLockscreenCapsuleBehaviorPreset(values)
                 completeLockscreenForceDepthPreset(values)
                 completeLockscreenBottomPreset(values)
+                completeLockscreenCurtainUnlockPreset(values)
                 completeMusicLockscreenVinylPreset(values)
                 completeMusicLockscreenWallpaperPreset(values)
                 completeMusicLockscreenCompactLyricsPreset(values)
                 completeMusicLockscreenLyricSourcePreset(values)
                 completeLyricSourceOffsetPreset(values)
                 completeLyricOffsetPreset(values)
+                completeRearScreenLyricsPreset(values)
                 completeIosNotificationExpansionPreset(values)
                 completeIosNotificationWidgetPreset(values)
+                completeIosNotificationBottomTextPreset(values)
                 completeIosNotificationRefractionPreset(values)
+                completeImmersiveNotificationMotionPreset(values)
+                completeImmersiveNotificationExtensionsPreset(values)
                 completeDockRevealPreset(values)
-                completeHomeFolderBackgroundPreset(values)
                 completeHomeFolderViewportPreset(values)
+                completeHomeAppearancePreset(values)
+                completeShortcutMenuPreset(values)
                 completeGalleryPhotoHookPreset(values)
                 completeHomeCustomIconPreset(values)
                 completeHomeLaunchAnimationPreset(values)
                 completeSidebarPreset(values)
+                completeSidebarToolboxGlassPreset(values)
                 completeSidebarAppearancePreset(values)
                 completeSidebarColumnSpacingPreset(values)
                 completeSidebarShapePreset(values)
@@ -145,17 +163,38 @@ object ModulePresetCodec {
                 completeWidgetGlassPreset(values)
                 completeWidgetPreset(values)
                 completePowerBatteryPreset(values)
+                completeOs4100PortPreset(values)
                 completeGmsUnlockPreset(values)
                 completeGmsQuickShareIslandPreset(values)
                 completeSettingsTitleBarBlurPreset(values)
+                completeSogouImeXiaomiPreset(values)
                 completeSettingsFloatingSearchPreset(values)
                 completeSettingsLayoutPreset(values)
                 completeClearFrostPreset(values)
                 completeClassicControlCenterPreset(values)
                 completeLockscreenClockCustomPreset(values)
+                completeLockscreenClockTiltPreset(values)
+                completeLockscreenClockGlassRefractionPreset(values)
+                readLockscreenClockGlassRefractionSystemOrNull(context)?.let { live ->
+                    values.put(KEY_LOCKSCREEN_CLOCK_GLASS_REFRACTION, typed("int", live))
+                }
+                readLockscreenClockGlassHighlightSystemOrNull(context)?.let { live ->
+                    values.put(KEY_LOCKSCREEN_CLOCK_GLASS_HIGHLIGHT, typed("int", live))
+                }
+                readLockscreenClockShadowStrokeSystemOrNull(context)?.let { live ->
+                    values.put(KEY_LOCKSCREEN_CLOCK_SHADOW_STROKE, typed("boolean", live))
+                }
+                readLockscreenClockShadowStrokeStrengthSystemOrNull(context)?.let { live ->
+                    values.put(KEY_LOCKSCREEN_CLOCK_SHADOW_STROKE_STRENGTH, typed("int", live))
+                }
+                readLockscreenClockLiquidGlassSystemOrNull(context)?.let { live ->
+                    values.put(KEY_LOCKSCREEN_CLOCK_LIQUID_GLASS, typed("boolean", live))
+                }
                 completeLockscreenWidgetExtendedPreset(values)
                 completeLockscreenWidgetGlassPreset(values)
                 completeLockscreenWidgetBackgroundShapePreset(values)
+                completeDynamicWallpaperPortPreset(values)
+                completeVideoDepthPreset(values)
             }
             if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
                 val legacy = values.optJSONObject("color_mode_assets_enabled")?.optBoolean("value", false) ?: false
@@ -168,6 +207,7 @@ object ModulePresetCodec {
                 completeCameraFeaturePreset(values)
                 completeCameraWatermarkPreset(values)
                 completeCameraShutterPreset(values)
+                completeLegendaryImagePreset(values)
             }
             groups.put(groupName, values)
         }
@@ -237,8 +277,13 @@ object ModulePresetCodec {
                 completeAppInterfaceStylePreset(values)
                 ModuleHomeIconStyleSettings.completePreset(values)
                 completeAppGlassMaterialPreset(values)
+                AppLiquidGlassVersionSettings.completePreset(values)
+                btm.m.liquidglass.NavigationLiquidGlassVersionSettings.completePreset(values)
                 completeStackedMobileCornerPreset(values)
                 completeStatusBarSecondsPreset(values)
+                completeGestureHandleBlurPreset(values)
+                StatusBarClockSettings.completePreset(values)
+                StatusBarClockLayoutSettings.completePreset(values)
                 ScreenshotSettings.completePreset(values)
                 MiSmartCardSettings.completePreset(values)
                 completeStatusBarLeftIconsPreset(values)
@@ -256,27 +301,35 @@ object ModulePresetCodec {
                 completeControlCenterTopContentPreset(values)
                 completeControlCenterTopButtonsPlacementPreset(values)
                 completeControlCenterTopButtonsGeometryPreset(values)
-                MultiSmallIslandSettings.completePreset(values)
+                MultiSmallIslandSettings.removeFromPreset(values)
+                PowerMenuSettings.completePreset(values)
                 completeCapsuleNotificationPreset(values)
                 completeLockscreenCapsuleBehaviorPreset(values)
                 completeLockscreenForceDepthPreset(values)
                 completeLockscreenBottomPreset(values)
+                completeLockscreenCurtainUnlockPreset(values)
                 completeMusicLockscreenVinylPreset(values)
                 completeMusicLockscreenWallpaperPreset(values)
                 completeMusicLockscreenCompactLyricsPreset(values)
                 completeMusicLockscreenLyricSourcePreset(values)
                 completeLyricSourceOffsetPreset(values)
                 completeLyricOffsetPreset(values)
+                completeRearScreenLyricsPreset(values)
                 completeIosNotificationExpansionPreset(values)
                 completeIosNotificationWidgetPreset(values)
+                completeIosNotificationBottomTextPreset(values)
                 completeIosNotificationRefractionPreset(values)
+                completeImmersiveNotificationMotionPreset(values)
+                completeImmersiveNotificationExtensionsPreset(values)
                 completeDockRevealPreset(values)
-                completeHomeFolderBackgroundPreset(values)
                 completeHomeFolderViewportPreset(values)
+                completeHomeAppearancePreset(values)
+                completeShortcutMenuPreset(values)
                 completeGalleryPhotoHookPreset(values)
                 completeHomeCustomIconPreset(values)
                 completeHomeLaunchAnimationPreset(values)
                 completeSidebarPreset(values)
+                completeSidebarToolboxGlassPreset(values)
                 completeSidebarAppearancePreset(values)
                 completeSidebarColumnSpacingPreset(values)
                 completeSidebarShapePreset(values)
@@ -286,17 +339,23 @@ object ModulePresetCodec {
                 completeWidgetGlassPreset(values)
                 completeWidgetPreset(values)
                 completePowerBatteryPreset(values)
+                completeOs4100PortPreset(values)
                 completeGmsUnlockPreset(values)
                 completeGmsQuickShareIslandPreset(values)
                 completeSettingsTitleBarBlurPreset(values)
+                completeSogouImeXiaomiPreset(values)
                 completeSettingsFloatingSearchPreset(values)
                 completeSettingsLayoutPreset(values)
                 completeClearFrostPreset(values)
                 completeClassicControlCenterPreset(values)
                 completeLockscreenClockCustomPreset(values)
+                completeLockscreenClockTiltPreset(values)
+                completeLockscreenClockGlassRefractionPreset(values)
                 completeLockscreenWidgetExtendedPreset(values)
                 completeLockscreenWidgetGlassPreset(values)
                 completeLockscreenWidgetBackgroundShapePreset(values)
+                completeDynamicWallpaperPortPreset(values)
+                completeVideoDepthPreset(values)
             }
             if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
                 val legacy = values.optJSONObject("color_mode_assets_enabled")?.optBoolean("value", false) ?: false
@@ -309,6 +368,7 @@ object ModulePresetCodec {
                 completeCameraFeaturePreset(values)
                 completeCameraWatermarkPreset(values)
                 completeCameraShutterPreset(values)
+                completeLegendaryImagePreset(values)
             }
             PreviewGroup(
                 groupName,
@@ -361,6 +421,7 @@ object ModulePresetCodec {
             service?.getRemotePreferences(group)?.edit()?.clear()?.apply()
         }
         resourceRoots(context).forEach { it.deleteRecursively() }
+        writeLockscreenClockGlassAllSystem(context, LockscreenClockGlassRefractionSettings())
         service?.let { CameraWatermarkRemote.publish(context, it); CameraShutterRemote.publish(context, it); LockscreenClockFontRemote.publish(context, it) }
     }
 
@@ -383,8 +444,13 @@ object ModulePresetCodec {
                 completeAppInterfaceStylePreset(values)
                 ModuleHomeIconStyleSettings.completePreset(values)
                 completeAppGlassMaterialPreset(values)
+                AppLiquidGlassVersionSettings.completePreset(values)
+                btm.m.liquidglass.NavigationLiquidGlassVersionSettings.completePreset(values)
                 completeStackedMobileCornerPreset(values)
                 completeStatusBarSecondsPreset(values)
+                completeGestureHandleBlurPreset(values)
+                StatusBarClockSettings.completePreset(values)
+                StatusBarClockLayoutSettings.completePreset(values)
                 ScreenshotSettings.completePreset(values)
                 MiSmartCardSettings.completePreset(values)
                 completeStatusBarLeftIconsPreset(values)
@@ -402,27 +468,35 @@ object ModulePresetCodec {
                 completeControlCenterTopContentPreset(values)
                 completeControlCenterTopButtonsPlacementPreset(values)
                 completeControlCenterTopButtonsGeometryPreset(values)
-                MultiSmallIslandSettings.completePreset(values)
+                MultiSmallIslandSettings.removeFromPreset(values)
+                PowerMenuSettings.completePreset(values)
                 completeCapsuleNotificationPreset(values)
                 completeLockscreenCapsuleBehaviorPreset(values)
                 completeLockscreenForceDepthPreset(values)
                 completeLockscreenBottomPreset(values)
+                completeLockscreenCurtainUnlockPreset(values)
                 completeMusicLockscreenVinylPreset(values)
                 completeMusicLockscreenWallpaperPreset(values)
                 completeMusicLockscreenCompactLyricsPreset(values)
                 completeMusicLockscreenLyricSourcePreset(values)
                 completeLyricSourceOffsetPreset(values)
                 completeLyricOffsetPreset(values)
+                completeRearScreenLyricsPreset(values)
                 completeIosNotificationExpansionPreset(values)
                 completeIosNotificationWidgetPreset(values)
+                completeIosNotificationBottomTextPreset(values)
                 completeIosNotificationRefractionPreset(values)
+                completeImmersiveNotificationMotionPreset(values)
+                completeImmersiveNotificationExtensionsPreset(values)
                 completeDockRevealPreset(values)
-                completeHomeFolderBackgroundPreset(values)
                 completeHomeFolderViewportPreset(values)
+                completeHomeAppearancePreset(values)
+                completeShortcutMenuPreset(values)
                 completeGalleryPhotoHookPreset(values)
                 completeHomeCustomIconPreset(values)
                 completeHomeLaunchAnimationPreset(values)
                 completeSidebarPreset(values)
+                completeSidebarToolboxGlassPreset(values)
                 completeSidebarAppearancePreset(values)
                 completeSidebarColumnSpacingPreset(values)
                 completeSidebarShapePreset(values)
@@ -432,17 +506,23 @@ object ModulePresetCodec {
                 completeWidgetGlassPreset(values)
                 completeWidgetPreset(values)
                 completePowerBatteryPreset(values)
+                completeOs4100PortPreset(values)
                 completeGmsUnlockPreset(values)
                 completeGmsQuickShareIslandPreset(values)
                 completeSettingsTitleBarBlurPreset(values)
+                completeSogouImeXiaomiPreset(values)
                 completeSettingsFloatingSearchPreset(values)
                 completeSettingsLayoutPreset(values)
                 completeClearFrostPreset(values)
                 completeClassicControlCenterPreset(values)
                 completeLockscreenClockCustomPreset(values)
+                completeLockscreenClockTiltPreset(values)
+                completeLockscreenClockGlassRefractionPreset(values)
                 completeLockscreenWidgetExtendedPreset(values)
                 completeLockscreenWidgetGlassPreset(values)
                 completeLockscreenWidgetBackgroundShapePreset(values)
+                completeDynamicWallpaperPortPreset(values)
+                completeVideoDepthPreset(values)
             }
             if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
                 val legacy = values.optJSONObject("color_mode_assets_enabled")?.optBoolean("value", false) ?: false
@@ -455,10 +535,18 @@ object ModulePresetCodec {
                 completeCameraFeaturePreset(values)
                 completeCameraWatermarkPreset(values)
                 completeCameraShutterPreset(values)
+                completeLegendaryImagePreset(values)
             }
             val preserveMissingNavigation = groupName == REMOTE_PREFERENCE_GROUP
+            if (groupName == REMOTE_PREFERENCE_GROUP) context.featureVersions.constrainPreset(values)
             applyValues(context.getSharedPreferences(groupName, Context.MODE_PRIVATE), values, replace = true,
                 preserveMissingNavigation = preserveMissingNavigation)
+            if (groupName == REMOTE_PREFERENCE_GROUP) {
+                val restored = readLockscreenClockGlassRefractionSettings(
+                    context.getSharedPreferences(groupName, Context.MODE_PRIVATE),
+                )
+                writeLockscreenClockGlassAllSystem(context, restored)
+            }
             service?.getRemotePreferences(groupName)?.let {
                 applyValues(it, values, replace = true, preserveMissingNavigation = preserveMissingNavigation)
                 if (preserveMissingNavigation) AppNavigationSettingsStore(context).syncPreferences(it)

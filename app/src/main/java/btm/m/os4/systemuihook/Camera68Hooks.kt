@@ -22,6 +22,12 @@ internal class Camera68Hooks(
     private val installed = mutableSetOf<Method>()
     private val providerLock = Any()
     private var portedProvider: Any? = null
+    @Volatile private var nativeStylizationBit3: Boolean? = null
+    @Volatile private var cvTypeClassRef: Class<*>? = null
+    @Volatile private var dataRepoMethodRef: Method? = null
+    @Volatile private var resolveComponentMethodRef: Method? = null
+    @Volatile private var cvTypeGetValueMethodRef: Method? = null
+    @Volatile private var cvTypeCurrentModeFieldRef: java.lang.reflect.Field? = null
     private fun pref(key: String, default: Boolean) = preferences.get()?.getBoolean(key, default) ?: default
     private fun enabled() = pref(CameraModuleConfig.KEY_MASTER_ENABLED, true)
     private fun featuresEnabled() = enabled() && pref(CameraModuleConfig.KEY_ALL_XIAOMI18_FEATURES, true)
@@ -35,12 +41,18 @@ internal class Camera68Hooks(
         watermarkCatalog.install(loader)
         shutterHooks.install(loader)
         livePhotoHooks.install(loader)
+        legendaryHooks.install(loader)
         installLeicaNaturalExifFix(loader)
         val capability = Class.forName("l9.g", false, loader)
         val pe = Class.forName("Pe.b", false, loader)
         hook(pe.getDeclaredMethod("Y"), "lcc-ui") { result, _, _ ->
-            if (enabled() && pref(CameraModuleConfig.KEY_LEICA_UI, true)) true else result
+            if (enabled() && pref(CameraModuleConfig.KEY_LEICA_UI, true) && !rearScreenLccHooks.isSuppressingLccLayout()) {
+                true
+            } else {
+                result
+            }
         }
+        rearScreenLccHooks.install(loader)
         hook(pe.getDeclaredMethod("O"), "model-compatibility") { result, _, _ ->
             if (modelBypass()) false else result
         }
@@ -68,17 +80,32 @@ internal class Camera68Hooks(
             booleanGate(Class.forName("com.android.camera.features.mode.$name", false, loader), "support", id)
         }
         val util = Class.forName("l9.h", false, loader)
-        for ((name, id) in listOf("E2" to "color-style", "A2" to "picture-style-vibrance")) {
+        for ((name, id) in listOf(
+            "E2" to "color-style",
+            "A2" to "picture-style-vibrance",
+            "l4" to "video-bokeh-pro",
+        )) {
             optional(id) {
                 hook(util.getDeclaredMethod(name, capability), id) { result, _, args ->
                     if (featuresEnabled() && args[0] != null) true else result
                 }
             }
         }
-        // Only color-style bit 3; all other hardware bits keep their native result.
+        // Stylization bitmask (xiaomi.capabilities.stylizationTypeMask):
+        // bit 0 hides the Portrait style selector when true; bits 1/2/3 unlock
+        // Leica Portrait, Master Portrait, and Natural Portrait / Leica Original Color.
         hook(capability.getDeclaredMethod("J0", Int::class.javaPrimitiveType), "color-style-bit") { result, _, args ->
-            if (featuresEnabled() && args[0] == 3) true else result
+            if (args[0] == 3 && result is Boolean && nativeStylizationBit3 == null) {
+                nativeStylizationBit3 = result
+            }
+            if (!featuresEnabled()) return@hook result
+            when (args[0]) {
+                0 -> false
+                1, 2, 3 -> true
+                else -> result
+            }
         }
+        installPortraitNaturalNoiseFix(loader)
         // Version 2 enables the camera's own mode/intent checks and complete
         // picture-style list. Do not replace r2/v2 component switches or lists.
         hook(pe.getDeclaredMethod("m"), "picture-style-version") { result, _, _ ->
@@ -274,6 +301,18 @@ internal class Camera68Hooks(
     private val livePhotoHooks = CameraLivePhotoHooks(module, {
         featuresEnabled() && modelBypass() && Build.DEVICE.equals("pandora", true)
     }, ::log)
+    private val legendaryHooks = CameraLegendaryHooks(
+        module,
+        ::featuresEnabled,
+        { pref(CameraModuleConfig.KEY_LEICA_UI, true) },
+        { preferences.get()?.readLegendaryImageSettings() ?: LegendaryImageSettings() },
+        ::log,
+    )
+    private val rearScreenLccHooks = CameraRearScreenLccHooks(
+        module,
+        { enabled() && pref(CameraModuleConfig.KEY_LEICA_UI, true) },
+        ::log,
+    )
     private val watermarkLeicaSlots = java.util.WeakHashMap<Any, Boolean>()
     private val watermarkSuffixMargins = java.util.WeakHashMap<Any, Float>()
     private val watermarkCatalog = CameraWatermarkCatalogHooks(module, { enabled() }, {
@@ -478,19 +517,64 @@ internal class Camera68Hooks(
             val item = state.invoke(null)
             !(item.javaClass.getMethod("N").invoke(item) as Boolean)
         }.getOrDefault(false)
+        // S(int) powers rear-screen (K2.b.a0()) & MVI zoom focal stops; T/V power classic toggle & rear-screen tap cycle.
+        optional("focal-S") {
+            hook(data.getDeclaredMethod("S", int), "focal-S") { result, _, args ->
+                val mode = args[0] as Int
+                if (rearCamera() && mode != 188) focalTable(mode)?.copyOf() ?: result else result
+            }
+        }
         for (name in listOf("T", "V")) optional("focal-$name") {
             hook(data.getDeclaredMethod(name, int, bool), "focal-$name") { result, _, args ->
-                if (rearCamera()) focalTable(args[0] as Int) ?: result else result
+                val mode = args[0] as Int
+                if (rearCamera() && mode != 188) focalTable(mode)?.copyOf() ?: result else result
+            }
+        }
+        // X(int, boolean, boolean, Float[]) powers Rear Screen zoom wheel (FragmentSecondScreenZoomPanel -> J9.x)
+        // and MVI zoom scale slider (vl.c). Preserve SuperMoon (args[1] == true).
+        optional("focal-X") {
+            hook(data.getDeclaredMethod("X", int, bool, bool, Array<Float>::class.java), "focal-X") { result, _, args ->
+                val mode = args[0] as Int
+                val isSuperMoon = args[1] == true
+                if (!rearCamera() || isSuperMoon || mode == 188) return@hook result
+                val table = focalTable(mode) ?: return@hook result
+                ArrayList<Float>(table.size).apply { table.forEach { add(it) } }
+            }
+        }
+        // MVI zoom focal-length provider (com.xiaomi.camera.features.zoom -> pl.c.c / pl.c.e).
+        optional("focal-mvi") {
+            val provider = Class.forName("pl.c", false, loader)
+            hook(provider.getDeclaredMethod("c", int, bool, bool), "focal-mvi-c") { result, _, args ->
+                val mode = args[0] as Int
+                val original = result as? FloatArray
+                if (!rearCamera() || mode == 188 || (original?.size ?: 0) < 2) result
+                else focalTable(mode)?.copyOf() ?: result
+            }
+            hook(provider.getDeclaredMethod("e", int, bool, bool, bool), "focal-mvi-e") { result, _, args ->
+                val mode = args[0] as Int
+                val isFront = args[1] == true
+                val original = result as? FloatArray
+                if (isFront || !rearCamera() || mode == 188 || (original?.size ?: 0) < 2) result
+                else focalTable(mode)?.copyOf() ?: result
             }
         }
         optional("focal-view") {
             val view = Class.forName("com.android.camera.ui.zoom.ZoomRatioToggleView", false, loader)
-            hook(view.getDeclaredMethod("u", FloatArray::class.java, bool, bool, bool), "focal-view") { result, obj, _ ->
-                if (rearCamera()) focalTable(view.getDeclaredField("q").apply { isAccessible = true }.getInt(obj)) ?: result else result
+            val modeField = view.getDeclaredField("q").apply { isAccessible = true }
+            val displayedField = view.getDeclaredField("R").apply { isAccessible = true }
+            hook(view.getDeclaredMethod("u", FloatArray::class.java, bool, bool, bool), "focal-view") { result, obj, args ->
+                // Respect suppressed / single-pill mode (args[2] == true on rear screen & recording)
+                // so a 5-button bar does not overflow the compact rear screen; args[0] already carries
+                // our focal table from data.i.V and tap-to-cycle reads data.i.V directly.
+                val suppressed = args[2] == true
+                val forceSingle = args[1] != true && args[3] == true
+                if (suppressed || forceSingle || !rearCamera()) return@hook result
+                val mode = modeField.getInt(obj)
+                if (mode == 188) result else focalTable(mode)?.copyOf() ?: result
             }
             hook(view.getDeclaredMethod("m", int, int, bool, bool), "focal-tap") { result, obj, args ->
                 if (!rearCamera() || focalTable(args[0] as Int) == null) result else {
-                    val displayed = view.getDeclaredField("R").apply { isAccessible = true }.get(obj) as? FloatArray
+                    val displayed = displayedField.get(obj) as? FloatArray
                     val index = args[1] as Int
                     val actualIndex = if (args[2] == true && displayed != null) displayed.lastIndex - index else index
                     displayed?.getOrNull(actualIndex) ?: result
@@ -537,11 +621,57 @@ internal class Camera68Hooks(
     }
 
     /**
-     * Leica Original Color uses the normal camera pipeline, but 2090 can leave
-     * the legacy XiaomiCvSessionkeyType value that Gallery classifies as
-     * Master Portrait. Normalize that metadata at the same EXIF boundaries as
-     * the camera's native writer. This changes only the classification tag;
-     * the EffectController values and rendered pixels remain native.
+     * On devices whose Camera HAL lacks native bit 3 in `xiaomi.capabilities.stylizationTypeMask`
+     * (e.g. Xiaomi 17 Pro), sending `stylizationType = 2` (Natural Portrait) into Portrait mode
+     * (0xab) bypasses Portrait MFNR tuning and produces heavy noise. Keep the UI selection at "2"
+     * while routing the HAL session parameter to 0 (clean Portrait MFNR + bokeh), and write the
+     * proper EXIF classification in `normalizeLeicaNaturalCvType`.
+     */
+    private fun installPortraitNaturalNoiseFix(loader: ClassLoader) = optional("portrait-natural-noise-fix") {
+        val cvTypeClass = Class.forName("r2.m", false, loader)
+        val dataRepo = Class.forName("g2.a", false, loader).getDeclaredMethod("a")
+        val resolveComp = dataRepo.returnType.getMethod("x", Class::class.java)
+        val getValue = cvTypeClass.getMethod("getComponentValue", Int::class.javaPrimitiveType)
+        val currentModeField = generateSequence(cvTypeClass as Class<*>?) { it.superclass }
+            .mapNotNull { runCatching { it.getDeclaredField("mCurrentMode") }.getOrNull() }
+            .firstOrNull()?.apply { isAccessible = true }
+        cvTypeClassRef = cvTypeClass
+        dataRepoMethodRef = dataRepo
+        resolveComponentMethodRef = resolveComp
+        cvTypeGetValueMethodRef = getValue
+        cvTypeCurrentModeFieldRef = currentModeField
+
+        val dataClass = Class.forName("com.android.camera.data.data.i", false, loader)
+        hook(dataClass.getDeclaredMethod("o"), "portrait-natural-hal-stylization") { result, _, _ ->
+            if (!featuresEnabled() || nativeStylizationBit3 == true) return@hook result
+            val value = (result as? Number)?.toInt() ?: return@hook result
+            if (value != 2) return@hook result
+            val mode = currentCvTypeMode()
+            if (mode == 171) 0 else result
+        }
+    }
+
+    private fun currentCvTypeMode(): Int = runCatching {
+        val repo = dataRepoMethodRef?.invoke(null) ?: return -1
+        val comp = resolveComponentMethodRef?.invoke(repo, cvTypeClassRef) ?: return -1
+        cvTypeCurrentModeFieldRef?.getInt(comp) ?: -1
+    }.getOrDefault(-1)
+
+    private fun currentCvTypeValue(mode: Int): String? = runCatching {
+        val repo = dataRepoMethodRef?.invoke(null) ?: return null
+        val comp = resolveComponentMethodRef?.invoke(repo, cvTypeClassRef) ?: return null
+        cvTypeGetValueMethodRef?.invoke(comp, mode) as? String
+    }.getOrNull()
+
+    /**
+     * Normalize `XiaomiCvSessionkeyType` (EXIF 0x889f) across Photo and Portrait modes:
+     * - Gallery mapping: 0=Leica Vibrant, 1=Leica Authentic, 2=Master Portrait,
+     *   3=Leica Portrait, 4=Leica Original Color, 5=Natural Portrait.
+     * - In non-Portrait modes (e.g. Photo 163, Pro 167, Night 173), selecting Original Color ("2")
+     *   leaves legacy value 2 in EXIF (which Gallery displays as Master Portrait) -> normalize 2 -> 4.
+     * - In Portrait mode (171), Master Portrait ("0") legitimately writes 0+2=2 and Leica Portrait
+     *   ("1") writes 1+2=3 (keep untouched!). Natural Portrait ("2") maps to 5 so Gallery never
+     *   mislabels it as Original Color (4) or Master Portrait (2).
      */
     private fun installLeicaNaturalExifFix(loader: ClassLoader) = optional("leica-natural-exif") {
         val exifBuilder = Class.forName("l7.e" + '$' + "a", false, loader)
@@ -575,27 +705,42 @@ internal class Camera68Hooks(
     private fun normalizeLeicaNaturalCvType(value: Any?, start: Int, end: Int, source: String) {
         if (value == null) return
         runCatching {
-            val mode = value.javaClass.getMethod("f", String::class.java).invoke(value, "mode") as? String
-            val modeStart = modeNumber(mode, start)
-            val modeEnd = modeNumber(mode, end)
-            // Keep the reference boundary: portrait/AI-style EXIF objects are
-            // the ones whose legacy value is later shown as Master Portrait.
-            if (modeStart != 171 && modeEnd != 171 && mode != "171" &&
-                modeStart != 256 && modeEnd != 256 && mode != "256") return
+            val modeStr = value.javaClass.getMethod("f", String::class.java).invoke(value, "mode") as? String
+            val resolvedMode = modeStr?.toIntOrNull()
+                ?: start.takeIf { it > 0 }
+                ?: end.takeIf { it > 0 }
+                ?: -1
+            if (resolvedMode == 256) return // Legendary mode uses Xiaomi MakerNote Moment* tags.
 
             val tag = value.javaClass.getMethod("j", String::class.java)
                 .invoke(value, "XiaomiCvSessionkeyType") ?: return
             val bytes = tag.javaClass.getDeclaredField("d").apply { isAccessible = true }
                 .get(tag) as? ByteArray
-            val legacyBytes = bytes?.firstOrNull()?.toInt()?.and(0xff) == 2 ||
-                bytes?.firstOrNull()?.toInt()?.and(0xff) == 0x32
+            val rawByte = bytes?.firstOrNull()?.toInt()?.and(0xff)
             val text = value.javaClass.getMethod("f", String::class.java)
                 .invoke(value, "XiaomiCvSessionkeyType") as? String
-            val legacyText = text?.startsWith("2") == true || text == "2"
-            if (!legacyBytes && !legacyText) return
+            val currentType = when {
+                rawByte != null && rawByte in 0..9 -> rawByte
+                rawByte != null && rawByte in 0x30..0x39 -> rawByte - 0x30
+                else -> text?.trim()?.toIntOrNull()
+            } ?: return
 
+            val targetType: Int = if (resolvedMode == 171) {
+                // Portrait mode (0xab): Master Portrait ("0") -> 2, Leica Portrait ("1") -> 3,
+                // Natural Portrait ("2") -> 5. Never rewrite Master Portrait (2) to Original Color (4)!
+                val selected = currentCvTypeValue(171)
+                if (selected == "2" && (currentType == 2 || currentType == 4)) 5 else return
+            } else if (resolvedMode > 0) {
+                // Non-Portrait modes (Photo 163, Pro 167, Night 173, Street 225, etc.):
+                // Original Color ("2") echoed as 2 by legacy HAL -> normalize to 4.
+                if (currentType == 2) 4 else return
+            } else {
+                return
+            }
+
+            if (targetType == currentType) return
             value.javaClass.getMethod("V", String::class.java, ByteArray::class.java)
-                .invoke(value, "XiaomiCvSessionkeyType", byteArrayOf(4))
+                .invoke(value, "XiaomiCvSessionkeyType", byteArrayOf(targetType.toByte()))
             val holder = value.javaClass.getDeclaredField("h").apply { isAccessible = true }.get(value)
             val entries = holder?.javaClass?.getDeclaredField("a")?.apply { isAccessible = true }
                 ?.get(holder) as? Map<*, *> ?: return
@@ -604,14 +749,12 @@ internal class Camera68Hooks(
                 val keyHolder = entry.javaClass.getDeclaredField("a").apply { isAccessible = true }.get(entry)
                 val map = keyHolder?.javaClass?.getDeclaredField("b")?.apply { isAccessible = true }
                     ?.get(keyHolder) as? MutableMap<Any?, Any?>
-                map?.set("889f", "\u0004")
+                map?.set("889f", targetType.toChar().toString())
                 entry.javaClass.getDeclaredField("b").apply { isAccessible = true }.set(entry, null)
             }
-            log("Normalized Leica Original Color EXIF type at $source")
-        }.onFailure { log("Leica Original Color EXIF normalization skipped at $source: ${it.javaClass.simpleName}") }
+            log("Normalized EXIF XiaomiCvSessionkeyType mode=$resolvedMode $currentType->$targetType at $source")
+        }.onFailure { log("EXIF XiaomiCvSessionkeyType normalization skipped at $source: ${it.javaClass.simpleName}") }
     }
-
-    private fun modeNumber(mode: String?, fallback: Int): Int = mode?.toIntOrNull() ?: fallback
 
     private fun installProviderType(type: Class<*>) {
         optional("master-live-focal-profiles") {
@@ -626,6 +769,7 @@ internal class Camera68Hooks(
         for ((name, id) in listOf(
             "o2" to "ai-help-provider", "c3" to "legendary-provider",
             "b3" to "legendary-m10r", "l3" to "master-live-provider",
+            "D2" to "portrait-style-provider",
         )) optional(id) { booleanGate(type, name, id, inherited = true) }
         optional("motion-capture-provider") {
             hook(type.getMethod("V0"), "motion-capture-provider") { result, _, _ ->

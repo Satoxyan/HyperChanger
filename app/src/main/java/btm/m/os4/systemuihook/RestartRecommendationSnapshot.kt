@@ -32,6 +32,7 @@ internal fun restartRecommendationSnapshot(group: String, preferences: SharedPre
     readControlCenterMediaBigCoverSettings(p)
     readControlCenterFocusModeSettings(p)
     readLockscreenBottomSettings(p)
+    readLockscreenCurtainUnlockSettings(p)
     readLockscreenWidgetExtendedSettings(p)
     readLockscreenWidgetBackgroundShape(p)
     readControlCenterTopButtonsPlacement(p)
@@ -42,13 +43,11 @@ internal fun restartRecommendationSnapshot(group: String, preferences: SharedPre
     readWidgetSettings(p)
     btm.m.liquidglass.hook.XiaohongshuPublishSettings.load(p)
     btm.m.liquidglass.hook.RedditCreateSettings.load(p)
-    btm.m.liquidglass.hook.WeChatChatSettings.Surface.entries.forEach {
-        btm.m.liquidglass.hook.WeChatChatSettings.enabled(p, it)
-    }
     btm.m.liquidglass.ScopedSettings.apps.forEach {
         btm.m.liquidglass.HyperFloatingAccentSettings.isEnabled(p, it.packageName)
     }
     readSidebarSettings(p)
+    readSidebarToolboxGlassSettings(p)
     readSidebarAppearanceSettings(p)
     readSidebarColumnSpacingSettings(p)
     readSidebarShapeSettings(p)
@@ -59,8 +58,9 @@ internal fun restartRecommendationSnapshot(group: String, preferences: SharedPre
     readDockSettings(p)
     readHomeDockIconSettings(p)
     readHomeFolderSettings(p)
-    readHomeFolderBackground(p)
     readHomeFolderViewport(p)
+    readHomeAppearance(p)
+    readShortcutMenu(p)
     readGalleryPhotoHookSettings(p)
     readHomeMaterialSettings(p)
     readHomeGlassSurface(p, false)
@@ -70,7 +70,6 @@ internal fun restartRecommendationSnapshot(group: String, preferences: SharedPre
     p.toDynamicIslandAppearanceSettings()
     readIslandSmoothingSettings(p)
     readIslandSpacingSettings(p)
-    MultiSmallIslandSettings.isEnabled(p)
     readIslandWidthSettings(p)
     readLiftToWakeSchedulePreferences(p)
     readLockscreenFaceUnlockSettings(p)
@@ -88,6 +87,7 @@ internal fun restartRecommendationSnapshot(group: String, preferences: SharedPre
     readSoundEffectPreferences(p)
     readSuperXiaoAiPreferences(p)
     readSuperXiaoAiInputGlassSettings(p)
+    readSogouImeXiaomiSettings(p)
     readSystemUpdatePreferences(p)
     readSystemUpdateUiSettings(p)
     readSystemUpdateTitleBarBlurSettings(p)
@@ -117,6 +117,7 @@ internal fun restartRecommendationSnapshot(group: String, preferences: SharedPre
     p.getInt(KEY_LOCKSCREEN_NOTIFICATION_BOTTOM_OFFSET, 0)
     readIosNotificationBottomOffset(p)
     readIosNotificationWidget(p)
+    readIosNotificationFollowLockscreenBottomText(p)
     p.getBoolean(KEY_LOCKSCREEN_CLOCK_HORIZONTAL_MOVE, false)
     p.getBoolean(KEY_IOS_NOTIFICATION_CENTER, false)
     p.getInt(KEY_IOS_NOTIFICATION_WALLPAPER, 0)
@@ -137,5 +138,7 @@ internal fun restartRecommendationSnapshot(group: String, preferences: SharedPre
     p.getInt(KEY_IOS_NOTIFICATION_CLEAR_SOFT_BLUR, header.clearButtonSoftGlassBlurRadius)
     p.getFloat(KEY_IOS_NOTIFICATION_CLEAR_SOFT_LUMINANCE, header.clearButtonSoftGlassLuminance)
     p.getInt(KEY_IOS_NOTIFICATION_CLEAR_SOFT_REFRACTION, header.clearButtonSoftGlassRefraction)
+    readImmersiveNotificationMotionSettings(p)
+    readImmersiveNotificationExtensions(p)
     return values
 }

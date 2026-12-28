@@ -11,6 +11,7 @@ import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationExpansionSett
 import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationRefractionSettingsStore
 import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationShortcutsSettingsStore
 import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationWidgetSettingsStore
+import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationBottomTextSettingsStore
 import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationBottomOffsetSettingsStore
 import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettingsStore
 import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationHeaderSettings
@@ -187,7 +188,6 @@ import com.kyant.backdrop.BackdropEffectScope
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.drawPlainBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
@@ -203,7 +203,6 @@ import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop as rememberMiuixLayerBackdrop
 import io.github.libxposed.service.XposedService
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
@@ -293,6 +292,11 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         lifecycleScope.launch { (application as HookApplication).nativeBoseSupport.refresh() }
     }
+
+    override fun onResume() {
+        super.onResume()
+        (application as HookApplication).checkFeatureVersions()
+    }
 }
 
 private enum class Tab { CATEGORY, SETTINGS }
@@ -304,6 +308,8 @@ private val LocalPageBackSuppressed = compositionLocalOf<(Boolean) -> Unit> { {}
 private val LocalLanguageChanged = compositionLocalOf<() -> Unit> { {} }
 val LocalDialogBackdrop = compositionLocalOf<Backdrop?> { null }
 private var activeLanguageStrings by mutableStateOf<Map<String, String>>(emptyMap())
+
+internal fun currentLanguageStrings(): Map<String, String> = activeLanguageStrings
 
 internal fun tr(key: String, fallback: String): String =
     activeLanguageStrings[key] ?: activeLanguageStrings[fallback] ?: fallback
@@ -366,18 +372,19 @@ private enum class PageId {
     CAMERA_GALLERY_EDITOR,
     CAMERA_WATERMARKS,
     CAMERA_SHUTTER_SOUNDS,
+    CAMERA_LEGENDARY_IMAGE,
     IOS_NOTIFICATION_CLOCK_GLASS, CONTROL_CENTER_TOP_BUTTONS, CONTROL_CENTER_TILE_LAYOUT, CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE, CONTROL_CENTER_TILE_GROUP, CONTROL_CENTER_MULTI_PAGE, CONTROL_CENTER_FOCUS_MODE, CONTROL_CENTER_FOCUS_MODE_EDITOR, CLASSIC_CONTROL_CENTER, CLASSIC_CONTROL_CENTER_PRESETS,
-    GESTURE_HANDLE_STYLE, DESKTOP, DESKTOP_FOLDER, DESKTOP_DOCK, DESKTOP_ICONS_AND_MATERIAL, DESKTOP_LAUNCH_ANIMATION, DESKTOP_RECENTS, DESKTOP_MATERIAL, DESKTOP_CUSTOM_ICONS, DESKTOP_CUSTOM_ICON_PACKS,
+    GESTURE_HANDLE_STYLE, DESKTOP, DESKTOP_FOLDER, DESKTOP_DOCK, DESKTOP_ICONS_AND_MATERIAL, DESKTOP_LAUNCH_ANIMATION, DESKTOP_RECENTS, DESKTOP_SHORTCUT_MENU, DESKTOP_COMPATIBILITY, DESKTOP_SOLIDIFY, DESKTOP_MATERIAL, DESKTOP_CUSTOM_ICONS, DESKTOP_CUSTOM_ICON_PACKS,
     ISLAND, ISLAND_COLLAPSED, ISLAND_EXPANDED, ISLAND_EXPANDED_BACKGROUND, ISLAND_NOTIFICATION, ISLAND_SIMULATION, IOS_NOTIFICATION_CENTER, IOS_NOTIFICATION_HEADER_SETTINGS, UNLOCK_ISLAND, NOTIFICATION_RESTRICTIONS, NOTIFICATION_MEDIA_CARD,
     STATUS, STATUS_BAR_SECTION, CONTROL_CENTER_SECTION, STATUS_ADJUSTMENT, STATUS_BAR_LEFT_ICONS, STATUS_SIGNAL_CUSTOMIZATION, STATUS_SIGNAL_TUNING, CONTROL,
-    LOCK, LOCK_APPEARANCE, LOCK_CLOCK_STATUS, LOCK_NOTIFICATION_ISLAND, LOCK_MEDIA, LOCK_WIDGETS, LOCK_BOTTOM_SHORTCUTS, LOCKSCREEN_MUSIC, LOCKSCREEN_LYRIC_SOURCES, LOCKSCREEN_LYRIC_OFFSETS, LOCKSCREEN_CAPSULE, LOCKSCREEN_SHORTCUT_BACKGROUND, LIFT_TO_WAKE_SCHEDULE, LOCKSCREEN_WIDGET_EDITOR, LOCKSCREEN_WIDGET_BACKGROUND, LYRIC_LIBRARY, RASTER_WALLPAPER,
+    LOCK, LOCK_APPEARANCE, LOCK_CLOCK_STATUS, LOCK_NOTIFICATION_ISLAND, LOCK_MEDIA, LOCK_WIDGETS, LOCK_BOTTOM_SHORTCUTS, LOCKSCREEN_MUSIC, LOCKSCREEN_LYRIC_SOURCES, LOCKSCREEN_LYRIC_OFFSETS, LOCKSCREEN_CAPSULE, LOCKSCREEN_SHORTCUT_BACKGROUND, LOCKSCREEN_CURTAIN_UNLOCK, LIFT_TO_WAKE_SCHEDULE, LOCKSCREEN_WIDGET_EDITOR, LOCKSCREEN_WIDGET_BACKGROUND, LYRIC_LIBRARY, RASTER_WALLPAPER,
     SUPER_XIAOAI, SUPER_XIAOAI_ASSISTANT, SUPER_XIAOAI_IME,
     CAMERA, CAMERA_PALETTE,
     SYSTEM_UPDATE, SYSTEM_UPDATE_APPEARANCE, SYSTEM_UPDATE_CONTROL, SYSTEM_UPDATE_SPOOF, SYSTEM_UPDATE_UI,
     SYSTEM_SETTINGS, SETTINGS_SOUND, SETTINGS_APP, SETTINGS_GOOGLE, SETTINGS_ENTRIES, SETTINGS_DEVICE_INFO,
     SYSTEM_FRAMEWORK, FRAMEWORK_FREEFORM, FRAMEWORK_VOLUME, FRAMEWORK_FEATURES, FRAMEWORK_SCREENSHOT,
     DEVICE_PROFILE,
-    DEVICE_PROFILE_PRESETS, DEVICE_PROFILE_CLOUD_PRESETS, CUSTOM_DEPTH_WALLPAPER, LOCKSCREEN_CLOCK_FONT_LIBRARY,
+    DEVICE_PROFILE_PRESETS, DEVICE_PROFILE_CLOUD_PRESETS, CUSTOM_DEPTH_WALLPAPER, DYNAMIC_WALLPAPER_LIBRARY, DYNAMIC_WALLPAPER_CLOUD, LOCKSCREEN_CLOCK_FONT_LIBRARY,
     SETTINGS_FLOATING_SEARCH_PARAMETERS, SETTINGS_APPEARANCE_HOME, SETTINGS_APPEARANCE_DEVICE, SETTINGS_ENTRY_LABELS, SETTINGS_ENTRY_ICONS, SETTINGS_ENTRY_APPEARANCE, THEME_AND_COLOR, TUTORIAL_DEVICE_CARD, ABOUT, LICENSE, LANGUAGE, DONATE, OPEN, CONTRIBUTORS,
     LEGAL_DISCLAIMER, LEGAL_PRIVACY, LEGAL_USER_AGREEMENT,
     SOFTWARE_UPDATE, UPDATE_LOG,
@@ -389,6 +396,7 @@ private enum class PageId {
     PRIVACY_GUARD,
     INTERFACE_ELEMENTS,
     ICON_CATALOG,
+    POWER_MENU,
 }
 
 private data class CategorySearchItem(
@@ -428,13 +436,17 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.SOFT_GLASS_PRESETS,
     PageId.CLEAR_FROST_PARAMETERS,
     PageId.CLEAR_FROST_PRESETS,
-    PageId.GESTURE_HANDLE_STYLE -> R.drawable.hc_home_systemui_material
+    PageId.GESTURE_HANDLE_STYLE,
+    PageId.POWER_MENU -> R.drawable.hc_home_systemui_material
     PageId.DESKTOP,
     PageId.DESKTOP_FOLDER,
     PageId.DESKTOP_DOCK,
     PageId.DESKTOP_ICONS_AND_MATERIAL,
     PageId.DESKTOP_LAUNCH_ANIMATION,
     PageId.DESKTOP_RECENTS,
+    PageId.DESKTOP_SHORTCUT_MENU,
+    PageId.DESKTOP_COMPATIBILITY,
+    PageId.DESKTOP_SOLIDIFY,
     PageId.DESKTOP_MATERIAL,
     PageId.DESKTOP_CUSTOM_ICONS,
     PageId.DESKTOP_CUSTOM_ICON_PACKS,
@@ -482,12 +494,15 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.LOCKSCREEN_LYRIC_OFFSETS,
     PageId.LOCKSCREEN_CAPSULE,
     PageId.LOCKSCREEN_SHORTCUT_BACKGROUND,
+    PageId.LOCKSCREEN_CURTAIN_UNLOCK,
     PageId.LIFT_TO_WAKE_SCHEDULE,
     PageId.LOCKSCREEN_WIDGET_EDITOR,
     PageId.LOCKSCREEN_WIDGET_BACKGROUND,
     PageId.LYRIC_LIBRARY,
     PageId.RASTER_WALLPAPER,
     PageId.CUSTOM_DEPTH_WALLPAPER,
+    PageId.DYNAMIC_WALLPAPER_LIBRARY,
+    PageId.DYNAMIC_WALLPAPER_CLOUD,
     PageId.LOCKSCREEN_CLOCK_FONT_LIBRARY -> R.drawable.hc_home_lockscreen
     PageId.SYSTEM_FRAMEWORK,
     PageId.FRAMEWORK_FREEFORM,
@@ -502,6 +517,7 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.CAMERA_GALLERY_EDITOR,
     PageId.CAMERA_WATERMARKS,
     PageId.CAMERA_SHUTTER_SOUNDS,
+    PageId.CAMERA_LEGENDARY_IMAGE,
     PageId.CAMERA_PALETTE -> R.drawable.hc_home_camera
     PageId.SYSTEM_UPDATE,
     PageId.SYSTEM_UPDATE_APPEARANCE,
@@ -556,12 +572,18 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     else -> null
 }
 
-private fun categorySearchItems(): List<CategorySearchItem> = listOf(
+private fun categorySearchItems(leicaUi: Boolean): List<CategorySearchItem> = listOf(
     CategorySearchItem(
         tr("系统界面与材质调整", "系统界面与材质调整"),
         tr("category_search_system_ui_description", "调整通知、控制中心、状态栏和手势提示线。"),
         setOf(ScopeApplication.SYSTEM_UI),
         PageId.SHADE,
+    ),
+    CategorySearchItem(
+        tr("power_menu_title", "电源菜单"),
+        tr("power_menu_desc", "启用多功能电源菜单滑条，快速重启至 Recovery、Fastboot、Fastbootd 或 EDL。"),
+        setOf(ScopeApplication.SYSTEM_UI),
+        PageId.POWER_MENU,
     ),
     CategorySearchItem(
         tr("桌面", "桌面"),
@@ -768,6 +790,13 @@ private fun categorySearchItems(): List<CategorySearchItem> = listOf(
         PageId.REAR_CUSTOM_CENTER,
     ),
     CategorySearchItem(
+        legendaryImageTitle(leicaUi),
+        tr("legend_search", "调整 M3、M9、M10-R 拍摄效果及 M9、M10-R 本地二次处理。"),
+        setOf(ScopeApplication.CAMERA, ScopeApplication.GALLERY, ScopeApplication.MEDIA_EDITOR),
+        PageId.CAMERA_LEGENDARY_IMAGE,
+        keywords = "M3 M9 M10R M10-R Leica Legendary 传奇一瞬 徕卡一瞬",
+    ),
+    CategorySearchItem(
         tr("相机调色板", "相机调色板"),
         tr("category_search_camera_palette_description", "自定义相机取景器中的调色板和色彩保护。"),
         setOf(ScopeApplication.CAMERA, ScopeApplication.GALLERY, ScopeApplication.MEDIA_EDITOR),
@@ -816,7 +845,7 @@ private fun categoryDeepSearchItems(): List<CategorySearchItem> {
         entry("sys_update_ui_title", "自定义系统更新界面", PageId.SYSTEM_UPDATE_UI, ScopeApplication.SYSTEM_UPDATE),
         entry("启用标题栏背景渐变模糊", "启用标题栏背景渐变模糊", PageId.SYSTEM_UPDATE, ScopeApplication.SYSTEM_UPDATE),
         entry("控制中心", "控制中心", PageId.CONTROL, ui),
-        entry("双排信号参数微调", "双排信号参数微调", PageId.STATUS_SIGNAL_TUNING, ui),
+        entry("堆叠信号参数微调", "堆叠信号参数微调", PageId.STATUS_SIGNAL_TUNING, ui),
         entry("移动网络类型参数微调", "移动网络类型参数微调", PageId.STATUS_MOBILE_NETWORK_TYPE_TUNING, ui),
         entry("锁屏小组件背景设置", "锁屏小组件背景设置", PageId.LOCKSCREEN_WIDGET_BACKGROUND, ui, ScopeApplication.AOD),
         entry("歌词库", "歌词库", PageId.LYRIC_LIBRARY, ui),
@@ -827,6 +856,9 @@ private fun categoryDeepSearchItems(): List<CategorySearchItem> {
         entry("desktopIconsAndMaterialTitle", "图标与材质", PageId.DESKTOP_ICONS_AND_MATERIAL, ScopeApplication.DESKTOP),
         entry("desktopLaunchAnimationTitle", "应用启动动画", PageId.DESKTOP_LAUNCH_ANIMATION, ScopeApplication.DESKTOP),
         entry("多任务", "多任务", PageId.DESKTOP_RECENTS, ScopeApplication.DESKTOP),
+        entry("长按快捷菜单", "长按快捷菜单", PageId.DESKTOP_SHORTCUT_MENU, ScopeApplication.DESKTOP),
+        entry("homeCompatibilityTitle", "兼容性测试", PageId.DESKTOP_COMPATIBILITY, ScopeApplication.DESKTOP),
+        entry("home_solidify_page_title", "桌面固化", PageId.DESKTOP_SOLIDIFY, ScopeApplication.DESKTOP),
         entry("homeLaunchCurveAdvancedTitle", "动画曲线高级设置", PageId.HOME_LAUNCH_ANIMATION_PARAMETERS, ScopeApplication.DESKTOP),
         entry("homeLaunchCurvePresetLibraryTitle", "动画曲线预设库", PageId.HOME_LAUNCH_ANIMATION_PRESETS, ScopeApplication.DESKTOP),
         entry("clearFrostTitle", "清透磨砂材质参数调整", PageId.CLEAR_FROST_PARAMETERS, ui),
@@ -863,8 +895,12 @@ private fun categoryDeepSearchItems(): List<CategorySearchItem> {
         entry("classic_cc_presets", "经典控制中心预设", PageId.CLASSIC_CONTROL_CENTER_PRESETS, ui),
         entry("音乐锁屏", "音乐锁屏", PageId.LOCKSCREEN_MUSIC, ui),
         entry("锁屏快捷功能背景", "锁屏快捷功能背景", PageId.LOCKSCREEN_SHORTCUT_BACKGROUND, ui, ScopeApplication.AOD),
+        entry("lockscreenCurtainUnlockTitle", "锁屏上滑退场动效", PageId.LOCKSCREEN_CURTAIN_UNLOCK, ui),
         entry("定时抬起亮屏", "定时抬起亮屏", PageId.LIFT_TO_WAKE_SCHEDULE, ui),
         entry("自定义景深壁纸", "自定义景深壁纸", PageId.CUSTOM_DEPTH_WALLPAPER, ui, ScopeApplication.AOD),
+        entry("video_depth_limit_title", "去除视频壁纸景深计算限制", PageId.LOCK_APPEARANCE, ScopeApplication.AOD, ScopeApplication.THEME_MANAGER, ui),
+        entry("dyn_wp_library_title", "动态壁纸库", PageId.DYNAMIC_WALLPAPER_LIBRARY, ScopeApplication.WALLPAPER, ScopeApplication.THEME_MANAGER, ScopeApplication.AOD),
+        entry("dyn_wp_cloud_title", "云端壁纸", PageId.DYNAMIC_WALLPAPER_CLOUD, ScopeApplication.WALLPAPER, ScopeApplication.THEME_MANAGER, ScopeApplication.AOD),
         entry("lockscreen_clock_font_library", "时钟字体库", PageId.LOCKSCREEN_CLOCK_FONT_LIBRARY, ui, ScopeApplication.AOD),
         entry("我的设备与全部参数", "我的设备与全部参数", PageId.DEVICE_PROFILE, settings),
         entry("settingsEntryLabels", "自定义系统设置入口文案", PageId.SETTINGS_ENTRY_LABELS, settings),
@@ -879,6 +915,7 @@ private fun categoryDeepSearchItems(): List<CategorySearchItem> {
         entry("cloudControlTitle", "云控", PageId.CLOUD_CONTROL, ScopeApplication.SECURITY_CENTER),
         entry("privacyGuardTitle", "预装隐私拦截", PageId.PRIVACY_GUARD, ScopeApplication.HTML_VIEWER),
         entry("背屏音乐控件白名单", "背屏音乐控件白名单", PageId.REAR_MUSIC_APPS, ScopeApplication.SUBSCREEN_CENTER),
+        entry("rearLyricsCard", "背屏歌词", PageId.REAR_SCREEN_MUSIC_SECTION, ScopeApplication.SUBSCREEN_CENTER),
         entry("rear_mini_player_title", "在背屏启动小折叠版迷你音乐播放器", PageId.REAR_MINI_PLAYER, ScopeApplication.SUBSCREEN_CENTER),
     )
 }
@@ -942,11 +979,15 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.DESKTOP_LAUNCH_ANIMATION,
     PageId.HOME_LAUNCH_ANIMATION_PARAMETERS,
     PageId.HOME_LAUNCH_ANIMATION_PRESETS -> "桌面 应用启动动画 返回动效 动画曲线 预设 iOS 倾斜 预测性返回 launcher launch animation curve spring tilt predictive back"
-    PageId.DESKTOP_RECENTS -> "桌面 多任务 最近任务 清除按钮 launcher recents clear button"
+    PageId.DESKTOP_SHORTCUT_MENU -> "桌面 长按 快捷菜单 柔光玻璃 模糊 压暗 launcher shortcut menu glass blur dim"
+    PageId.DESKTOP_COMPATIBILITY -> "桌面 兼容性测试 动态适配 launcher compatibility"
+    PageId.DESKTOP_SOLIDIFY -> "桌面 固化 解除固化 恢复 原版 备份 导出 launcher solidify unsolidify restore backup"
+    PageId.DESKTOP_RECENTS -> "桌面 多任务 最近任务 清除按钮 卡片圆角 背景模糊 radius blur launcher recents clear button"
     PageId.DESKTOP_MATERIAL -> "桌面 材质 玻璃 模糊 launcher blur glass material"
     PageId.DESKTOP_CUSTOM_ICONS -> "桌面 图标 自定义 图标包 替换 图片 launcher custom icon pack theme"
     PageId.DESKTOP_CUSTOM_ICON_PACKS -> "图标包 管理 预览 搜索 桌面 icon pack manager preview search"
     PageId.SHADE -> "系统界面 通知中心 液态玻璃 手势提示线 notification shade liquid glass"
+    PageId.POWER_MENU -> "电源菜单 多功能菜单 关机 重启 recovery fastboot fastbootd edl 9008 power menu global actions"
     PageId.GESTURE_HANDLE_STYLE -> "手势提示线 小白条 gesture handle navigation bar"
     PageId.ISLAND -> "通知 超级岛 灵动岛 dynamic island notifications"
     PageId.ISLAND_COLLAPSED -> "超级岛 收起态 胶囊 dynamic island collapsed capsule"
@@ -959,7 +1000,7 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.STATUS -> "状态栏 控制中心 信号 电池 网速 运营商 status bar control center carrier battery"
     PageId.STATUS_ADJUSTMENT -> "状态栏 布局 图标 秒数 左移 status bar layout icons seconds"
     PageId.STATUS_BAR_LEFT_ICONS -> "状态栏 图标 左移 时钟 专注 勿扰 闹钟 静音 网速 定位 蓝牙 热点 vpn nfc status bar left icons clock zen alarm mute"
-    PageId.STATUS_SIGNAL_CUSTOMIZATION -> "状态栏 信号 移动网络 双排 网络类型 status bar signal mobile network"
+    PageId.STATUS_SIGNAL_CUSTOMIZATION -> "状态栏 信号 移动网络 堆叠 双排 网络类型 status bar signal mobile network stacked"
     PageId.CONTROL_CENTER_TOP_BUTTONS -> "控制中心 顶部按钮 玻璃 control center top buttons glass"
     PageId.CONTROL_CENTER_TILE_LAYOUT,
     PageId.CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE -> "控制中心 磁贴 布局 横屏 自适应 control center tiles layout landscape adaptive"
@@ -972,15 +1013,19 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.CLASSIC_CONTROL_CENTER,
     PageId.CLASSIC_CONTROL_CENTER_PRESETS -> "经典控制中心 旧版控制中心 快捷设置 磁贴 模糊 柔光玻璃 清透磨砂 预设 亮度条 音量条 自动亮度 顶栏 classic control center presets qs tiles blur glass frost brightness volume"
     PageId.LOCK -> "锁屏 时钟 壁纸 小组件 keyguard lockscreen clock wallpaper widgets"
+    PageId.LOCK_CLOCK_STATUS -> "锁屏 时钟 状态栏 避让 3D 倾斜 透视 立体 液态玻璃 lockscreen clock status bar avoidance 3d tilt perspective"
     PageId.LOCKSCREEN_MUSIC -> "锁屏 音乐 专辑 封面 歌词 lockscreen music album cover lyrics"
     PageId.LOCKSCREEN_LYRIC_SOURCES -> "锁屏 歌词 来源 优先级 排序 拖拽 在线 lyrics source priority order drag online"
     PageId.LOCKSCREEN_LYRIC_OFFSETS -> "锁屏 歌词 偏移 延迟 提前 时间 lyrics offset delay advance timing"
     PageId.LOCKSCREEN_CAPSULE -> "锁屏 胶囊 通知 媒体 lockscreen capsule notification media"
     PageId.LOCKSCREEN_WIDGET_EDITOR -> "锁屏 小组件 编辑 电量 天气 lockscreen widgets editor battery weather"
     PageId.LOCKSCREEN_SHORTCUT_BACKGROUND -> "锁屏 快捷功能 背景 手电筒 相机 lockscreen shortcuts flashlight camera"
+    PageId.LOCKSCREEN_CURTAIN_UNLOCK -> "锁屏 解锁 退场 动效 动画 过渡层 上滑 物理 弹簧 液态玻璃 折射 柔光玻璃 蒙层 リキッドガラス lockscreen unlock dismissal motion transition swipe spring liquid refraction glass veil"
     PageId.UNLOCK_ISLAND -> "解锁岛 指纹 人脸 动画 unlock island fingerprint face animation"
     PageId.LIFT_TO_WAKE_SCHEDULE -> "抬起亮屏 时间段 定时 raise lift wake schedule"
     PageId.CUSTOM_DEPTH_WALLPAPER -> "锁屏 景深 壁纸 depth wallpaper lockscreen"
+    PageId.DYNAMIC_WALLPAPER_LIBRARY -> "交互 互动 女神异闻录 ペルソナ Persona 3 Reload P3R interactive 动态 壁纸 壁纸库 小米 18 Pro Max 浮光 光绘 移植 导入 全关键帧 dynamic live wallpaper library xiaomi 18 pro max sparkle light import"
+    PageId.DYNAMIC_WALLPAPER_CLOUD -> "云端 壁纸 动态 壁纸库 下载 镜像 小米 18 Pro Max 浮光 光绘 cloud dynamic live wallpaper download mirror github xiaomi 18 pro max"
     PageId.LOCKSCREEN_CLOCK_FONT_LIBRARY -> "锁屏 时钟 字体 字体库 导入 避让 三星 lockscreen clock font library custom import avoidance"
     PageId.RASTER_WALLPAPER -> "光栅 壁纸 倾斜 raster wallpaper tilt"
     PageId.SYSTEM_FRAMEWORK -> "系统框架 小窗 音量 截图 system framework floating window volume screenshot"
@@ -994,6 +1039,7 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.CAMERA, PageId.CAMERA_PALETTE -> "相机 相册 编辑 调色板 camera gallery editor palette"
     PageId.SYSTEM_UPDATE, PageId.SYSTEM_UPDATE_UI -> "系统更新 自动更新 伪装版本 版本伪装 伪装SOTA版本 禁用更新 移除OTA限制 自定义系统更新界面 ColorOS iOS OneUI ota system updater ui custom style version spoof fake version"
     PageId.REAR_SCREEN, PageId.REAR_CUSTOM_CENTER -> "背屏 副屏 自定义 中心 rear subscreen display custom center"
+    PageId.REAR_SCREEN_MUSIC_SECTION -> "背屏 音乐 控件 歌词 翻译 罗马音 来源 rear music lyrics translation romanization"
     PageId.REAR_MUSIC_APPS -> "背屏 音乐 白名单 rear music whitelist"
     PageId.REAR_MINI_PLAYER -> "背屏 迷你 播放器 rear mini player"
     PageId.SIDEBAR -> "侧边栏 游戏 视频 工具箱 sidebar game video toolbox"
@@ -1127,11 +1173,15 @@ private fun Root(
     }
     LaunchedEffect(service) {
         service?.let {
-            ModuleSearchSettings.sync(context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE),
-                it.getRemotePreferences(REMOTE_PREFERENCE_GROUP))
+            withContext(Dispatchers.IO) {
+                ModuleSearchSettings.sync(context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE),
+                    it.getRemotePreferences(REMOTE_PREFERENCE_GROUP))
+            }
         }
     }
-    LaunchedEffect(service) { service?.let(sharedViewAnimations::syncRemote) }
+    LaunchedEffect(service) {
+        service?.let { withContext(Dispatchers.IO) { sharedViewAnimations.syncRemote(it) } }
+    }
     var pendingRestartTargets by remember { mutableStateOf(emptySet<ScopeApplication>()) }
     val markRestartTargets: (Set<ScopeApplication>) -> Unit = { targets ->
         if (targets.isNotEmpty()) pendingRestartTargets = pendingRestartTargets + targets
@@ -1350,7 +1400,6 @@ private fun Root(
         val previousHomeRecentsSettings = homeRecentsStore.settings
         val previousHomeMultiSplitSettings = homeMultiSplitStore.settings
         val previousHomeFolderSettings = homeFolderStore.settings
-        val previousHomeFolderBackground = HomeFolderBackgroundSettingsStore(context).settings
         val previousHomeFolderViewport = HomeFolderViewportSettingsStore(context).settings
         val previousGalleryPhotoHook = GalleryPhotoHookSettingsStore(context).settings
         val previousHomeMaterialSettings = homeMaterialStore.settings
@@ -1404,9 +1453,7 @@ private fun Root(
                 markRestartTargets(setOf(ScopeApplication.SUBSCREEN_CENTER))
             }
             if (previousDockSettings != dockSettings) markRestartTargets(setOf(ScopeApplication.DESKTOP))
-            if (previousHomeFolderBackground != readHomeFolderBackground(preferences) ||
-                previousHomeFolderViewport != readHomeFolderViewport(preferences)
-            ) {
+            if (previousHomeFolderViewport != readHomeFolderViewport(preferences)) {
                 markRestartTargets(setOf(ScopeApplication.DESKTOP))
             }
             if (previousHomeRecentsSettings != homeRecentsSettings || previousHomeMultiSplitSettings != homeMultiSplitSettings || previousHomeFolderSettings != homeFolderSettings || previousHomeMaterialSettings != homeMaterialSettings) {
@@ -1496,115 +1543,127 @@ private fun Root(
     }
     LaunchedEffect(service) {
         service?.let { currentService ->
-            withContext(Dispatchers.IO) {
-            restartTracker.withoutTracking {
-                hooks.syncRemote(currentService)
-                SidebarSettingsStore(context).syncRemote(currentService)
-                SidebarAppearanceSettingsStore(context).syncRemote(currentService)
-                SidebarColumnSpacingSettingsStore(context).syncRemote(currentService)
-                SidebarShapeSettingsStore(context).syncRemote(currentService)
-                SidebarIconCountSettingsStore(context).syncRemote(currentService)
-                SidebarFeatureSettingsStore(context).syncRemote(currentService)
-                PersonalAssistantSettingsStore(context).syncRemote(currentService)
-                WidgetGlassSettingsStore(context).syncRemote(currentService)
-                WidgetSettingsStore(context).syncRemote(currentService)
-                PowerBatterySettingsStore(context).syncRemote(currentService)
-                PortalSettings.syncRemote(context, currentService)
-                globalSoftGlassStore.syncRemote(currentService)
-                globalClearFrostStore.syncRemote(currentService)
-                VolumePanelGlassSettingsStore(context).syncRemote(currentService)
-                VolumePanelLayoutSettingsStore(context).syncRemote(currentService)
-                NotificationTextColorSettingsStore(context).syncRemote(currentService)
-                ControlCenterRadiusSettingsStore(context).syncRemote(currentService)
-                ControlCenterTileSmoothingStore(context).syncRemote(currentService)
-                ControlCenterTopButtonsGlassSettingsStore(context).syncRemote(currentService)
-                ControlCenterTopButtonsPlacementSettingsStore(context).syncRemote(currentService)
-                ControlCenterTopButtonsGeometrySettingsStore(context).syncRemote(currentService)
-                SuperXiaoAiInputGlassSettingsStore(context).syncRemote(currentService)
-                RearScreenGestureSettingsStore(context).syncRemote(currentService)
-                RearMiniPlayerSettingsStore(context).syncRemote(currentService)
-                navigation.syncRemote(currentService)
-                lockscreenCapsules.syncRemote(currentService)
-                cameras.syncRemote(currentService)
-                deviceProfiles.syncRemote(currentService)
-                appearances.syncRemote(currentService)
-                airDrop.syncRemote(currentService)
-                IslandWidthSettingsStore(context).syncRemote(currentService)
-                StatusBarAdjustmentSettingsStore(context).syncRemote(currentService)
-                StatusBarSecondsSettingsStore(context).syncRemote(currentService)
-                StatusBarIconSpacingSettingsStore(context).syncRemote(currentService)
-                StackedMobileCornerSettingsStore(context).syncRemote(currentService)
-                StatusBarIconImportStore(context).syncRemote(currentService)
-                NotificationIslandSettingsStore(context).syncRemote(currentService)
-                ExpandedIslandGlassSettingsStore(context).syncRemote(currentService)
-                NotificationStackBlurSettingsStore(context).syncRemote(currentService)
-                ControlCenterHeaderHeightSettingsStore(context).syncRemote(currentService)
-                ControlCenterTileLayoutSettingsStore(context).syncRemote(currentService)
-                ControlCenterTileGroupStore(context).syncRemote(currentService)
-                ControlCenterTileLayoutLandscapeSettingsStore(context).syncRemote(currentService)
-                ControlCenterMultiPageSettingsStore(context).syncRemote(currentService)
-                ControlCenterMediaBigCoverSettingsStore(context).syncRemote(currentService)
-                ClassicControlCenterSettingsStore(context).syncRemote(currentService)
-                ControlCenterFocusModeSettingsStore(context).syncRemote(currentService)
-                IosNotificationBottomOffsetSettingsStore(context).syncRemote(currentService)
-                IosNotificationExpansionSettingsStore(context).syncRemote(currentService)
-                IosNotificationWidgetSettingsStore(context).syncRemote(currentService)
-                IosNotificationRefractionSettingsStore(context).syncRemote(currentService)
-                ControlCenterCarrierSettingsStore(context).syncRemote(currentService)
-                ControlCenterClockSettingsStore(context).syncRemote(currentService)
-                ControlCenterTopContentSettingsStore(context).syncRemote(currentService)
-                IslandSmoothingSettingsStore(context).syncRemote(currentService)
-                IslandSpacingSettingsStore(context).syncRemote(currentService)
-                MultiSmallIslandSettings.Store(context).syncRemote(currentService)
-                DynamicIslandAppearanceSettingsStore(context).syncRemote(currentService)
-                LockscreenFaceUnlockSettingsStore(context).syncRemote(currentService)
-                LockscreenBottomSettingsStore(context).syncRemote(currentService)
-                LockscreenClockCustomSettingsStore(context).syncRemote(currentService)
-                LockscreenWidgetExtendedSettingsStore(context).syncRemote(currentService)
-                LockscreenWidgetGlassSettingsStore(context).syncRemote(currentService)
-                LockscreenWidgetBackgroundShapeStore(context).syncRemote(currentService)
-                musicStore.syncRemote(currentService)
-                HomeFolderBackgroundSettingsStore(context).syncRemote(currentService)
-                HomeFolderViewportSettingsStore(context).syncRemote(currentService)
-                GalleryPhotoHookSettingsStore(context).syncRemote(currentService)
-                HomeLaunchAnimationSettingsStore(context).syncRemote(currentService)
-                HomeGlassSettingsStore(context).syncRemote(currentService)
-                dockStore.syncRemote(currentService)
-                homeRecentsStore.syncRemote(currentService)
-                homeMultiSplitStore.syncRemote(currentService)
-                homeFolderStore.syncRemote(currentService)
-                homeMaterialStore.syncRemote(currentService)
-                settingsAppStore.syncRemote(currentService)
-                SettingsEntryIconStore(context).syncRemote(currentService)
-                SettingsModuleEntryIconStore(context).syncRemote(currentService)
-                SettingsEntryAppearanceSettingsStore(context).syncRemote(currentService)
-                appThemeStore.syncRemote(currentService)
-                SettingsAdvancedColorStyleSettingsStore(context).syncRemote(currentService)
-                SettingsTitleBarBlurSettingsStore(context).syncRemote(currentService)
-                SettingsFloatingSearchSettingsStore(context).syncRemote(currentService)
-                SettingsLayoutSettingsStore(context).syncRemote(currentService)
-                superXiaoAiStore.syncRemote(currentService)
-                systemUpdateStore.syncRemote(currentService)
-                SystemUpdateUiStore(context).syncRemote(currentService)
-                SystemUpdateTitleBarBlurSettingsStore(context).syncRemote(currentService)
+            restartTracker.withoutTrackingSuspend {
+                withContext(Dispatchers.IO) {
+                    hooks.syncRemote(currentService)
+                    SidebarSettingsStore(context).syncRemote(currentService)
+                    SidebarToolboxGlassSettingsStore(context).syncRemote(currentService)
+                    SidebarAppearanceSettingsStore(context).syncRemote(currentService)
+                    SidebarColumnSpacingSettingsStore(context).syncRemote(currentService)
+                    SidebarShapeSettingsStore(context).syncRemote(currentService)
+                    SidebarIconCountSettingsStore(context).syncRemote(currentService)
+                    SidebarFeatureSettingsStore(context).syncRemote(currentService)
+                    PersonalAssistantSettingsStore(context).syncRemote(currentService)
+                    WidgetGlassSettingsStore(context).syncRemote(currentService)
+                    WidgetSettingsStore(context).syncRemote(currentService, stageNative = false)
+                    PowerBatterySettingsStore(context).syncRemote(currentService)
+                    PortalSettings.syncRemote(context, currentService)
+                    globalSoftGlassStore.syncRemote(currentService)
+                    globalClearFrostStore.syncRemote(currentService)
+                    VolumePanelGlassSettingsStore(context).syncRemote(currentService)
+                    VolumePanelLayoutSettingsStore(context).syncRemote(currentService)
+                    GestureHandleBlurSettingsStore(context).syncRemote(currentService)
+                    NotificationTextColorSettingsStore(context).syncRemote(currentService)
+                    ControlCenterRadiusSettingsStore(context).syncRemote(currentService)
+                    ControlCenterTileSmoothingStore(context).syncRemote(currentService)
+                    ControlCenterTopButtonsGlassSettingsStore(context).syncRemote(currentService)
+                    ControlCenterTopButtonsPlacementSettingsStore(context).syncRemote(currentService)
+                    ControlCenterTopButtonsGeometrySettingsStore(context).syncRemote(currentService)
+                    SuperXiaoAiInputGlassSettingsStore(context).syncRemote(currentService)
+                    RearScreenGestureSettingsStore(context).syncRemote(currentService)
+                    RearScreenLyricsSettingsStore(context).syncRemote(currentService)
+                    RearMiniPlayerSettingsStore(context).syncRemote(currentService)
+                    navigation.syncRemote(currentService)
+                    lockscreenCapsules.syncRemote(currentService)
+                    cameras.syncRemote(currentService)
+                    deviceProfiles.syncRemote(currentService)
+                    appearances.syncRemote(currentService)
+                    airDrop.syncRemote(currentService)
+                    IslandWidthSettingsStore(context).syncRemote(currentService)
+                    StatusBarAdjustmentSettingsStore(context).syncRemote(currentService)
+                    StatusBarSecondsSettingsStore(context).syncRemote(currentService)
+                    StatusBarClockSettings.syncRemote(context, currentService)
+                    StatusBarClockLayoutSettings.syncRemote(context, currentService)
+                    StatusBarIconSpacingSettingsStore(context).syncRemote(currentService)
+                    StackedMobileCornerSettingsStore(context).syncRemote(currentService)
+                    Os4100PortSettingsStore(context).syncRemote(currentService)
+                    StatusBarIconImportStore(context).syncRemote(currentService)
+                    NotificationIslandSettingsStore(context).syncRemote(currentService)
+                    ExpandedIslandGlassSettingsStore(context).syncRemote(currentService)
+                    NotificationStackBlurSettingsStore(context).syncRemote(currentService)
+                    ControlCenterHeaderHeightSettingsStore(context).syncRemote(currentService)
+                    ControlCenterTileLayoutSettingsStore(context).syncRemote(currentService)
+                    ControlCenterTileGroupStore(context).syncRemote(currentService)
+                    ControlCenterTileLayoutLandscapeSettingsStore(context).syncRemote(currentService)
+                    ControlCenterMultiPageSettingsStore(context).syncRemote(currentService)
+                    ControlCenterMediaBigCoverSettingsStore(context).syncRemote(currentService)
+                    ClassicControlCenterSettingsStore(context).syncRemote(currentService)
+                    ControlCenterFocusModeSettingsStore(context).syncRemote(currentService)
+                    IosNotificationBottomOffsetSettingsStore(context).syncRemote(currentService)
+                    IosNotificationExpansionSettingsStore(context).syncRemote(currentService)
+                    IosNotificationWidgetSettingsStore(context).syncRemote(currentService)
+                    IosNotificationBottomTextSettingsStore(context).syncRemote(currentService)
+                    IosNotificationRefractionSettingsStore(context).syncRemote(currentService)
+                    ControlCenterCarrierSettingsStore(context).syncRemote(currentService)
+                    ControlCenterClockSettingsStore(context).syncRemote(currentService)
+                    ControlCenterTopContentSettingsStore(context).syncRemote(currentService)
+                    IslandSmoothingSettingsStore(context).syncRemote(currentService)
+                    IslandSpacingSettingsStore(context).syncRemote(currentService)
+                    DynamicIslandAppearanceSettingsStore(context).syncRemote(currentService)
+                    LockscreenFaceUnlockSettingsStore(context).syncRemote(currentService)
+                    LockscreenCurtainUnlockSettingsStore(context).syncRemote(currentService)
+                    LockscreenBottomSettingsStore(context).syncRemote(currentService)
+                    LockscreenClockCustomSettingsStore(context).syncRemote(currentService)
+                    LockscreenClockTiltSettingsStore(context).syncRemote(currentService)
+                    LockscreenClockGlassRefractionSettingsStore(context).syncRemote(currentService)
+                    LockscreenWidgetExtendedSettingsStore(context).syncRemote(currentService)
+                    LockscreenWidgetGlassSettingsStore(context).syncRemote(currentService)
+                    LockscreenWidgetBackgroundShapeStore(context).syncRemote(currentService)
+                    musicStore.syncRemote(currentService)
+                    HomeFolderViewportSettingsStore(context).syncRemote(currentService)
+                    HomeAppearanceStore(context).syncRemote(currentService)
+                    ShortcutMenuStore(context).syncRemote(currentService)
+                    GalleryPhotoHookSettingsStore(context).syncRemote(currentService)
+                    HomeLaunchAnimationSettingsStore(context).syncRemote(currentService, stageNative = false)
+                    HomeGlassSettingsStore(context).syncRemote(currentService)
+                    dockStore.syncRemote(currentService, stageNative = false)
+                    homeRecentsStore.syncRemote(currentService, stageNative = false)
+                    homeMultiSplitStore.syncRemote(currentService, stageNative = false)
+                    homeFolderStore.syncRemote(currentService, stageNative = false)
+                    homeMaterialStore.syncRemote(currentService, stageNative = false)
+                    settingsAppStore.syncRemote(currentService)
+                    SettingsEntryIconStore(context).syncRemote(currentService)
+                    SettingsModuleEntryIconStore(context).syncRemote(currentService)
+                    SettingsEntryAppearanceSettingsStore(context).syncRemote(currentService)
+                    appThemeStore.syncRemote(currentService)
+                    SettingsAdvancedColorStyleSettingsStore(context).syncRemote(currentService)
+                    SettingsTitleBarBlurSettingsStore(context).syncRemote(currentService)
+                    SettingsFloatingSearchSettingsStore(context).syncRemote(currentService)
+                    SettingsLayoutSettingsStore(context).syncRemote(currentService)
+                    superXiaoAiStore.syncRemote(currentService)
+                    SogouImeXiaomiSettingsStore(context).syncRemote(currentService)
+                    systemUpdateStore.syncRemote(currentService)
+                    SystemUpdateUiStore(context).syncRemote(currentService)
+                    SystemUpdateTitleBarBlurSettingsStore(context).syncRemote(currentService)
+                    stageHomeNativeConfigAsync(context)
+                }
+                settings = hooks.settings
+                navigationSettings = navigation.settings
+                lockscreenCapsuleSettings = lockscreenCapsules.settings
+                cameraSettings = cameras.settings
+                deviceProfile = deviceProfiles.settings
+                appearance = appearances.settings
+                airDropSettings = airDrop.settings
+                musicWhitelist = musicStore.apps
+                dockSettings = dockStore.settings
+                homeRecentsSettings = homeRecentsStore.settings
+                homeMultiSplitSettings = homeMultiSplitStore.settings
+                homeFolderSettings = homeFolderStore.settings
+                homeMaterialSettings = homeMaterialStore.settings
+                settingsApp = settingsAppStore.settings
+                superXiaoAi = superXiaoAiStore.settings
+                systemUpdate = systemUpdateStore.settings
             }
-            }
-            settings = hooks.settings
-            navigationSettings = navigation.settings
-            lockscreenCapsuleSettings = lockscreenCapsules.settings
-            cameraSettings = cameras.settings
-            deviceProfile = deviceProfiles.settings
-            appearance = appearances.settings
-            airDropSettings = airDrop.settings
-            musicWhitelist = musicStore.apps
-            dockSettings = dockStore.settings
-            homeRecentsSettings = homeRecentsStore.settings
-            homeMultiSplitSettings = homeMultiSplitStore.settings
-            homeFolderSettings = homeFolderStore.settings
-            homeMaterialSettings = homeMaterialStore.settings
-            settingsApp = settingsAppStore.settings
-            superXiaoAi = superXiaoAiStore.settings
-            systemUpdate = systemUpdateStore.settings
         }
     }
     AppInterfaceTheme(controller = controller, monetEnabled = appThemeSettings.monetEnabled) {
@@ -1917,12 +1976,13 @@ private fun ApplySystemBarAppearance() {
     val activity = LocalContext.current as? Activity ?: return
     val view = LocalView.current
     val isDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
+    val sheetLightNavBars = AppSheetSystemBars.lightNavigationBars
     SideEffect {
         activity.window.statusBarColor = Color.TRANSPARENT
         activity.window.navigationBarColor = Color.TRANSPARENT
         WindowCompat.getInsetsController(activity.window, view).apply {
             isAppearanceLightStatusBars = !isDark
-            isAppearanceLightNavigationBars = !isDark
+            isAppearanceLightNavigationBars = sheetLightNavBars ?: !isDark
         }
     }
 }
@@ -2301,7 +2361,13 @@ private fun Shell(
         ) {
             // The backdrop must only record page content. Recording the navigation that consumes it
             // creates a RenderNode cycle and crashes HyperOS's RenderThread.
-            Box(Modifier.fillMaxSize().layerBackdrop(backdrop).miuixLayerBackdrop(rootMiuixBackdrop)) {
+            val mochiActive = usesMochiGlass(followAppGlassMaterial = false)
+            Box(
+                Modifier.fillMaxSize()
+                    .then(if (mochiActive) Modifier.appMochiLayerBackdrop(backdrop) else Modifier.layerBackdrop(backdrop))
+                    .miuixLayerBackdrop(rootMiuixBackdrop)
+                    .then(if (usesMochiGlass()) Modifier.graphicsLayer() else Modifier),
+            ) {
                 AnimatedContent(
                     targetState = tab,
                     transitionSpec = {
@@ -2323,6 +2389,7 @@ private fun Shell(
                 Box(Modifier.fillMaxSize().blur((tabBlurRadius + if (currentTab == Tab.SETTINGS) moduleSearchReveal.value else 0f).dp)) {
                     when (currentTab) {
                         Tab.CATEGORY -> CategoryHome(
+                            leicaUi = cameras.leicaUi,
                             connected = service != null,
                             lyricsEnabled = settings.lockscreenMusicLyricsEnabled,
                             homeIconStyle = homeIconStyle,
@@ -2600,6 +2667,7 @@ private fun Shell(
             onConfirm = onConfirmModulePresetReset,
         )
         RestartFailureDialog()
+        FeatureVersionNoticeDialog(context.applicationContext as HookApplication)
     }
     }
     }
@@ -2673,6 +2741,7 @@ private fun BottomBar(
                 hyperDockedAccentEnabled = true, liquidBottomSpacingDp = 7,
                 onHostPreDraw = {}, backdropOverride = backdrop,
                 miuixBackdropOverride = LocalMiuixBackdrop.current,
+                useMochiLiquidGlass = usesMochiGlass(followAppGlassMaterial = false),
                 tabImageVector = { i -> if (i == Tab.CATEGORY.ordinal) homeTabIcon else settingsTabIcon },
                 tabIconContent = { i, color ->
                     Image(rememberSymbolPainter(if (i == Tab.CATEGORY.ordinal) MiuixIcons.Symbol.HomeScreen else MiuixIcons.Symbol.Settings),
@@ -2703,6 +2772,7 @@ private fun BottomBar(
 
 @Composable
 private fun CategoryHome(
+    leicaUi: Boolean,
     connected: Boolean,
     lyricsEnabled: Boolean,
     homeIconStyle: ModuleHomeIconStyle,
@@ -2723,18 +2793,22 @@ private fun CategoryHome(
     var searchProgress by remember { mutableFloatStateOf(0f) }
     var query by rememberSaveable { mutableStateOf("") }
     val includeModuleSettings = rememberSearchIncludesModuleSettings()
-    val searchItems = categorySearchItems() + categoryDeepSearchItems() +
-        if (includeModuleSettings) moduleSettingsSearchItems() else emptyList()
     val catalog = rememberSettingsSearchCatalog(activeLanguageStrings)
-    val documents = searchItems.map { item ->
-        SettingsSearchDocument(
-            item, item.title, item.description,
-            if (item.moduleSetting) listOf(tr("category_search_module_scope", "HyperChanger 设置"), BuildConfig.APPLICATION_ID)
-                else item.scopes.map { tr(it.title, it.title) + " " + it.packageName },
-            item.keywords + " " + categorySearchKeywords(item.page),
-            features = catalog?.get(item.page?.name)?.texts.orEmpty(),
-            destination = item.page?.name ?: "settings:${item.settingsSection?.name}",
-        )
+    val searchItems = remember(activeLanguageStrings, includeModuleSettings, leicaUi) {
+        categorySearchItems(leicaUi) + categoryDeepSearchItems() +
+            if (includeModuleSettings) moduleSettingsSearchItems() else emptyList()
+    }
+    val documents = remember(searchItems, catalog, activeLanguageStrings) {
+        searchItems.map { item ->
+            SettingsSearchDocument(
+                item, item.title, item.description,
+                if (item.moduleSetting) listOf(tr("category_search_module_scope", "HyperChanger 设置"), BuildConfig.APPLICATION_ID)
+                    else item.scopes.map { tr(it.title, it.title) + " " + it.packageName },
+                item.keywords + " " + categorySearchKeywords(item.page),
+                features = catalog?.get(item.page?.name)?.texts.orEmpty(),
+                destination = item.page?.name ?: "settings:${item.settingsSection?.name}",
+            )
+        }
     }
     val matches = rememberSettingsSearch(documents, query)
     val results = (if (query.isBlank()) emptyList() else matches.orEmpty()).map { item ->
@@ -2871,6 +2945,132 @@ private fun CategoryHome(
     }
 }
 
+
+private const val VERSION_NOTICE_PREFS = "version_notices"
+private const val KEY_DESKTOP_VERSION_NOTICE_DISMISSED = "desktop_version_notice_dismissed"
+
+private fun isDesktopVersionNoticeDismissed(context: Context): Boolean =
+    context.getSharedPreferences(VERSION_NOTICE_PREFS, Context.MODE_PRIVATE)
+        .getBoolean(KEY_DESKTOP_VERSION_NOTICE_DISMISSED, false)
+
+private fun dismissDesktopVersionNotice(context: Context) {
+    context.getSharedPreferences(VERSION_NOTICE_PREFS, Context.MODE_PRIVATE)
+        .edit()
+        .putBoolean(KEY_DESKTOP_VERSION_NOTICE_DISMISSED, true)
+        .apply()
+}
+
+@Composable
+private fun FeatureVersionNoticeDialog(app: HookApplication) {
+    val issues by app.versionIssues.collectAsStateWithLifecycle()
+    var lastSummary by remember { mutableStateOf("") }
+    val summary = issues.entries.joinToString("\n\n") { (target, installed) ->
+        val scope = target.scope
+        val current = installed?.toString() ?: tr("unknown_version", "未安装或无法读取版本")
+        tr("version_message", "%s 的当前版本尚未适配，无法开启此功能。\n当前版本：%s\n需要版本：%s")
+            .format(tr(scope.title, scope.title), current, target.version)
+    }
+    SideEffect { if (issues.isNotEmpty()) lastSummary = summary }
+    WindowDialog(
+        show = issues.isNotEmpty(),
+        title = tr("unsupported_version", "版本未适配"),
+        summary = summary.ifEmpty { lastSummary },
+        titleTextAlign = TextAlign.Start,
+        summaryTextAlign = TextAlign.Start,
+        onDismissRequest = app::dismissVersionIssues,
+    ) {
+        GlassDialogButton(
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColorsPrimary(),
+            onClick = app::dismissVersionIssues,
+        ) {
+            Text(tr("versionNoticeGotIt", "我知道了"))
+        }
+    }
+}
+
+// A service restore or an app update while paused can change an already visible switch.
+@Composable
+internal fun rememberVersionedSwitch(target: RequiredVersion): Boolean {
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE) }
+    var enabled by remember(prefs, target) { mutableStateOf(prefs.getBoolean(target.key, false)) }
+    DisposableEffect(prefs, target) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == target.key) enabled = prefs.getBoolean(target.key, false)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        enabled = prefs.getBoolean(target.key, false)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return enabled
+}
+
+@Composable
+private fun DesktopVersionNoticeDialog(
+    show: Boolean,
+    onDismissRequest: () -> Unit,
+    onGotIt: () -> Unit,
+    onDontShowAgain: () -> Unit,
+) {
+    WindowDialog(
+        show = show,
+        title = tr("desktopVersionNoticeTitle", "版本提示"),
+        summary = tr(
+            "desktopVersionNoticeMessage",
+            "部分桌面功能仍按版本适配。推荐版本为 %1\$s，可在桌面设置中打开兼容性测试。",
+        ).format(RequiredVersions.DESKTOP_VERSION_NAME),
+        titleTextAlign = TextAlign.Start,
+        summaryTextAlign = TextAlign.Start,
+        onDismissRequest = onDismissRequest,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            GlassDialogButton(
+                modifier = Modifier.weight(1f),
+                onClick = onDontShowAgain,
+            ) {
+                Text(tr("versionNoticeDontShowAgain", "以后不再提示"))
+            }
+            GlassDialogButton(
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColorsPrimary(),
+                onClick = onGotIt,
+            ) {
+                Text(tr("versionNoticeGotIt", "我知道了"))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CameraVersionNoticeDialog(
+    show: Boolean,
+    onDismiss: () -> Unit,
+) {
+    WindowDialog(
+        show = show,
+        title = tr("cameraVersionNoticeTitle", "版本提示"),
+        summary = tr(
+            "cameraVersionNoticeMessage",
+            "需要相机版本%1\$s",
+        ).format(RequiredVersions.CAMERA_VERSION_NAME),
+        titleTextAlign = TextAlign.Start,
+        summaryTextAlign = TextAlign.Start,
+        onDismissRequest = onDismiss,
+    ) {
+        GlassDialogButton(
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColorsPrimary(),
+            onClick = onDismiss,
+        ) {
+            Text(tr("versionNoticeGotIt", "我知道了"))
+        }
+    }
+}
+
 @Composable
 private fun CategoryGroup(
     title: String,
@@ -2883,7 +3083,7 @@ private fun CategoryGroup(
         title,
         insideMargin = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp),
     )
-    Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+    Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
         entries.forEach { entry ->
             SharedViewArrowPreference(
                 title = entry.title,
@@ -2928,7 +3128,7 @@ private fun OtherPage(
 ) { padding, scroll ->
     AppList(padding, scroll, 28) {
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SharedViewArrowPreference(
                     title = tr("screenshotAndScreenRecording", "截屏与录屏"),
                     onClick = { open(PageId.OTHER_SCREEN_RECORDER) },
@@ -2963,6 +3163,11 @@ private fun ScreenshotAndScreenRecordingPage(
     val context = LocalContext.current
     val service by HookApplication.service.collectAsState()
     var screenshotOptions by remember(context) { mutableStateOf(ScreenshotSettings.read(context)) }
+    val os4100Store = remember(context) { Os4100PortSettingsStore(context) }
+    val recorderIsland = rememberVersionedSwitch(RequiredVersion.RECORDER)
+    LaunchedEffect(service) {
+        service?.let(os4100Store::syncRemote)
+    }
     var showSavePathDialog by remember { mutableStateOf(false) }
     var pathDraft by remember(screenRecorder.savePath) { mutableStateOf(screenRecorder.savePath) }
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -2972,7 +3177,7 @@ private fun ScreenshotAndScreenRecordingPage(
     AppPage(
         tr("screenshotAndScreenRecording", "截屏与录屏"),
         back,
-        restartScopes = setOf(ScopeApplication.SCREENSHOT, ScopeApplication.SCREEN_RECORDER, ScopeApplication.XIAOMI_HEALTH),
+        restartScopes = setOf(ScopeApplication.SYSTEM_UI, ScopeApplication.SCREENSHOT, ScopeApplication.SCREEN_RECORDER, ScopeApplication.XIAOMI_HEALTH),
     ) { padding, scroll ->
         AppList(padding, scroll, 28) {
             item {
@@ -2980,7 +3185,7 @@ private fun ScreenshotAndScreenRecordingPage(
                     tr("screenshotSectionTitle", "截屏"),
                     insideMargin = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp),
                 )
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     SwitchPreference(
                         title = tr("screenshotHideStatusBar", "截图自动隐藏状态栏"),
                         checked = screenshotOptions.hideStatusBar,
@@ -3002,7 +3207,15 @@ private fun ScreenshotAndScreenRecordingPage(
             }
             item {
                 SmallTitle(tr("屏幕录制", "屏幕录制"), insideMargin = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp))
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
+                    SwitchPreference(
+                        title = tr("屏幕录制上岛", "屏幕录制上岛"),
+                        summary = tr("在旧版 OS4 上解锁 OS4.100 屏幕录制适配超级岛，并支持录制时隐藏超级岛", "在旧版 OS4 上解锁 OS4.100 屏幕录制适配超级岛，并支持录制时隐藏超级岛"),
+                        checked = recorderIsland,
+                        onCheckedChange = { value ->
+                            os4100Store.update(service) { it.copy(screenRecorderIsland = value) }
+                        },
+                    )
                     SwitchPreference(
                         title = tr("添加更多帧率选项", "添加更多帧率选项"),
                         checked = screenRecorder.moreFrameRates,
@@ -3021,33 +3234,23 @@ private fun ScreenshotAndScreenRecordingPage(
                 }
             }
         }
-        WindowDialog(show = showSavePathDialog, onDismissRequest = { showSavePathDialog = false }) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(tr("自定义保存位置", "自定义保存位置"), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-                Text(
-                    tr("录制的视频将保存到指定文件夹。需要重启屏幕录制应用后生效。", "录制的视频将保存到指定文件夹。需要重启屏幕录制应用后生效。"),
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-                TextField(
-                    value = pathDraft,
-                    onValueChange = { pathDraft = it.take(512) },
-                    label = tr("文件路径", "文件路径"),
-                    useLabelAsPlaceholder = true,
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                GlassDialogButton(onClick = { pickFolder.launch(null) }, modifier = Modifier.fillMaxWidth()) {
-                    Text(tr("选择文件夹", "选择文件夹"))
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GlassDialogButton(onClick = { showSavePathDialog = false }, modifier = Modifier.weight(1f)) { Text(tr("取消", "取消")) }
-                    GlassDialogButton(
-                        onClick = { update { it.copy(savePath = pathDraft.trim()) }; showSavePathDialog = false },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColorsPrimary(),
-                    ) { Text(tr("保存", "保存")) }
-                }
+        AppInputSheet(
+            show = showSavePathDialog,
+            title = tr("自定义保存位置", "自定义保存位置"),
+            summary = tr("录制的视频将保存到指定文件夹。需要重启屏幕录制应用后生效。", "录制的视频将保存到指定文件夹。需要重启屏幕录制应用后生效。"),
+            onDismissRequest = { showSavePathDialog = false },
+            onConfirm = { update { it.copy(savePath = pathDraft.trim()) }; showSavePathDialog = false },
+            confirmLabel = tr("保存", "保存"),
+        ) {
+            MochiFormField(
+                value = pathDraft,
+                onValueChange = { pathDraft = it.take(512) },
+                label = tr("文件路径", "文件路径"),
+                useLabelAsPlaceholder = true,
+                singleLine = true,
+            )
+            GlassDialogButton(onClick = { pickFolder.launch(null) }, modifier = Modifier.fillMaxWidth()) {
+                Text(tr("选择文件夹", "选择文件夹"))
             }
         }
     }
@@ -3104,7 +3307,7 @@ private fun OtherSectionPage(
                 tr("joyoseTitle", "Joyose"),
                 insideMargin = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp),
             )
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SwitchPreference(
                     title = tr("joyoseEnableGpuTuner", "性能调度"),
                     summary = tr("joyoseEnableGpuTunerSummary", "开启后「游戏空间」的底部中间增加游戏 GPU 相关设置"),
@@ -3118,7 +3321,7 @@ private fun OtherSectionPage(
                 tr("系统应用优化", "系统应用优化"),
                 insideMargin = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp),
             )
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SharedViewArrowPreference(
                     title = tr("侧边栏", "侧边栏"),
                     onClick = { open(PageId.SIDEBAR) },
@@ -3164,13 +3367,14 @@ private fun OtherSectionPage(
                 )
                 SwitchPreference(
                     title = tr("强制启用隔空投送", "强制启用隔空投送"),
+                    summary = tr("启用小米互传的 Apple 设备入口并修正设备发现。收发文件仍需系统提供 AWDL 无线连接。", "启用小米互传的 Apple 设备入口并修正设备发现。收发文件仍需系统提供 AWDL 无线连接。"),
                     checked = airDropSettings.forceEnable,
                     onCheckedChange = { enabled -> updateAirDrop { it.copy(forceEnable = enabled) } },
                 )
             }
         }
         if (section == PageId.OTHER_EXPERIMENTAL) item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SharedViewArrowPreference(
                     title = tr("环境检测", "环境检测"),
                     onClick = { open(PageId.ENVIRONMENT_DETECTION) },
@@ -3293,7 +3497,7 @@ private fun RearScreen(
 )) { padding, scroll ->
     AppList(padding, scroll, 28) {
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SharedViewArrowPreference(
                     title = tr("rearScreenGeneralSectionTitle", "显示与手势"),
                     onClick = { open(PageId.REAR_SCREEN_GENERAL) },
@@ -3348,18 +3552,29 @@ private fun RearScreenSectionPage(
                 context.packageManager.getApplicationInfo(gestureSettings.packageName, 0), labelLocales)
         }.getOrDefault(gestureSettings.packageName)
     }
-    WindowDialog(show = showGestureAppActions && gestureSettings.enabled, onDismissRequest = { showGestureAppActions = false }) {
-        Text(gestureAppLabel, style = MiuixTheme.textStyles.title3)
-        Column(Modifier.fillMaxWidth().padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            GlassDialogButton(onClick = {
-                showGestureAppActions = false
-                open(PageId.REAR_SWIPE_APP)
-            }, modifier = Modifier.fillMaxWidth()) { Text(tr("编辑", "编辑")) }
-            GlassDialogButton(onClick = {
-                updateGestureSettings { it.copy(packageName = "") }
-                showGestureAppActions = false
-            }, modifier = Modifier.fillMaxWidth()) { Text(tr("清除", "清除")) }
-            GlassDialogButton(onClick = { showGestureAppActions = false }, modifier = Modifier.fillMaxWidth()) { Text(tr("取消", "取消")) }
+    AppActionSheet(
+        show = showGestureAppActions && gestureSettings.enabled,
+        title = gestureAppLabel,
+        onDismissRequest = { showGestureAppActions = false },
+        showCloseButton = true,
+    ) {
+        AppSheetListCard {
+            MochiSheetListRow(
+                title = tr("编辑", "编辑"),
+                chevron = true,
+                onClick = {
+                    showGestureAppActions = false
+                    open(PageId.REAR_SWIPE_APP)
+                },
+            )
+            MochiSheetListRow(
+                title = tr("清除", "清除"),
+                destructive = true,
+                onClick = {
+                    updateGestureSettings { it.copy(packageName = "") }
+                    showGestureAppActions = false
+                },
+            )
         }
     }
     var rearScreenThemeApplyFix by remember { mutableStateOf(rearScreenThemeApplyStore.enabled) }
@@ -3392,7 +3607,7 @@ private fun RearScreenSectionPage(
     val apps = rememberRearApps()
     AppList(padding, scroll, 28) {
         if (section == PageId.REAR_SCREEN_GENERAL) item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SharedViewArrowPreference(
                     title = tr("rear_mini_player_title", "在背屏启动小折叠版迷你音乐播放器"),
                     summary = tr("rear_mini_player_entry", "将网易云音乐原生迷你播放器投放到背屏。"),
@@ -3415,7 +3630,7 @@ private fun RearScreenSectionPage(
             }
         }
         if (section == PageId.REAR_SCREEN_GENERAL) item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SwitchPreference(
                     title = tr("开启左滑手势", "开启左滑手势"),
                     summary = tr("从背屏右侧向左滑动，打开所选应用。", "从背屏右侧向左滑动，打开所选应用。"),
@@ -3463,7 +3678,7 @@ private fun RearScreenSectionPage(
             }
         }
         if (section == PageId.REAR_SCREEN_AI_THEME) item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SwitchPreference(
                     title = tr("主题破解后应用失败", "主题破解后应用失败"),
                     summary = tr(
@@ -3479,7 +3694,7 @@ private fun RearScreenSectionPage(
             }
         }
         if (section == PageId.REAR_SCREEN_AI_THEME) item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SwitchPreference(
                     title = tr("自定义背屏壁纸上限", "自定义背屏壁纸上限"),
                     summary = tr(
@@ -3520,6 +3735,11 @@ private fun RearScreenSectionPage(
                         }
                     }
                 }
+            }
+        }
+        if (section == PageId.REAR_SCREEN_MUSIC_SECTION) item {
+            Group(tr("rearLyricsCard", "背屏歌词")) {
+                RearScreenLyricsCardContent(openLyricLibrary = { open(PageId.LYRIC_LIBRARY) })
             }
         }
         if (section == PageId.REAR_SCREEN_MUSIC_SECTION) item {
@@ -3624,7 +3844,7 @@ private fun CustomRearScreenCenter(back: () -> Unit) {
             AppList(padding, scroll, if (selectionMode) 112 else 28) {
                 if (apps.isEmpty()) {
                     item {
-                        Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(18.dp)) {
+                        Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(18.dp)) {
                             Text(
                                 tr("暂无自定义背屏应用", "暂无自定义背屏应用"),
                                 style = MiuixTheme.textStyles.body2,
@@ -3638,7 +3858,7 @@ private fun CustomRearScreenCenter(back: () -> Unit) {
                     items(apps, key = { it.productId }) { app ->
                         Card(
                             Modifier.fillMaxWidth(),
-                            cornerRadius = 22.5.dp,
+                            cornerRadius = 26.dp,
                             insideMargin = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                             onClick = { if (selectionMode) toggleSelection(app.productId) else selected = app },
                             onLongPress = { selectionMode = true; selectedIds = selectedIds + app.productId },
@@ -3666,29 +3886,36 @@ private fun CustomRearScreenCenter(back: () -> Unit) {
     )
     selected?.let { app ->
         var name by remember(app.productId) { mutableStateOf(app.name) }
-        WindowDialog(show = true, onDismissRequest = { selected = null }) {
-            TextField(
+        AppInputSheet(
+            show = true,
+            title = app.name.ifBlank { tr("应用名", "应用名") },
+            onDismissRequest = { selected = null },
+            onConfirm = { selected = null },
+            showHeaderActions = true,
+            confirmLabel = tr("确定", "确定"),
+        ) {
+            MochiFormField(
                 value = name,
                 onValueChange = { name = it },
                 label = tr("应用名", "应用名"),
-                useLabelAsPlaceholder = true,
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
             )
-            Spacer(Modifier.height(12.dp))
-            GlassDialogButton(
-                onClick = { confirmDelete = app; selected = null },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(tr("删除", "删除"), color = ComposeColor.Red) }
-            Spacer(Modifier.height(8.dp))
-            GlassDialogButton(onClick = { selected = null }, modifier = Modifier.fillMaxWidth()) { Text(tr("取消", "取消")) }
+            AppSheetListCard {
+                MochiSheetListRow(
+                    title = tr("删除", "删除"),
+                    destructive = true,
+                    onClick = { confirmDelete = app; selected = null },
+                )
+            }
         }
     }
     confirmDelete?.let { app ->
-        WindowDialog(show = true, onDismissRequest = { confirmDelete = null }) {
-            Text(tr("确认删除此自定义背屏应用？相关文件将被永久删除。", "确认删除此自定义背屏应用？相关文件将被永久删除。"), style = MiuixTheme.textStyles.body1)
-            Spacer(Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+        WindowDialog(
+            show = true,
+            title = tr("确认删除此自定义背屏应用？相关文件将被永久删除。", "确认删除此自定义背屏应用？相关文件将被永久删除。"),
+            onDismissRequest = { confirmDelete = null },
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
                 GlassDialogButton(onClick = { confirmDelete = null }, modifier = Modifier.weight(1f)) { Text(tr("取消", "取消")) }
                 GlassDialogButton(
                     onClick = {
@@ -3704,35 +3931,51 @@ private fun CustomRearScreenCenter(back: () -> Unit) {
         }
     }
     importError?.let { message ->
-        WindowDialog(show = true, onDismissRequest = { importError = null }) {
-            Text(message, style = MiuixTheme.textStyles.body1)
-            Spacer(Modifier.height(12.dp))
-            GlassDialogButton(onClick = { importError = null }, modifier = Modifier.fillMaxWidth()) { Text(tr("取消", "取消")) }
+        WindowDialog(
+            show = true,
+            summary = message,
+            onDismissRequest = { importError = null },
+        ) {
+            GlassDialogButton(onClick = { importError = null }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) { Text(tr("取消", "取消")) }
         }
     }
     importPreview?.let { preview ->
-        WindowDialog(show = true, onDismissRequest = { importPreview = null }) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        AppMochiSheet(show = true, onDismissRequest = { importPreview = null }) {
+            AppMochiSheetHeader(
+                title = preview.name,
+                onClose = { importPreview = null },
+                onConfirm = {
+                    runCatching { importCustomRearScreenApp(context, preview.uri).getOrThrow() }
+                        .onSuccess { importPreview = null; refreshKey++ }
+                        .onFailure { importError = it.message ?: tr("导入失败", "导入失败"); importPreview = null }
+                },
+                confirmLabel = tr("导入", "导入"),
+            )
+            AppMochiSheetContent(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 preview.preview?.let { image ->
-                    Image(image, tr("背屏预览", "背屏预览"), Modifier.fillMaxWidth().aspectRatio(904f / 572f).clip(RoundedCornerShape(22.5.dp)), contentScale = ContentScale.Crop)
+                    Image(
+                        image,
+                        tr("背屏预览", "背屏预览"),
+                        Modifier.fillMaxWidth().aspectRatio(904f / 572f).clip(SmoothRoundedCornerShape(22.dp, smoothing = 0.6f)),
+                        contentScale = ContentScale.Crop,
+                    )
                 }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    preview.icon?.let { image -> Image(image, tr("应用图标", "应用图标"), Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop) }
-                    Spacer(Modifier.width(14.dp))
-                    Text(preview.name, style = MiuixTheme.textStyles.body1, fontWeight = FontWeight.Bold)
+                AppSheetListCard {
+                    MochiSheetListRow(
+                        title = preview.name,
+                        subtitle = preview.description.ifBlank { tr("暂无描述", "暂无描述") },
+                        leading = preview.icon?.let { image ->
+                            {
+                                Image(
+                                    image,
+                                    tr("应用图标", "应用图标"),
+                                    Modifier.size(44.dp).clip(SmoothRoundedCornerShape(11.dp, smoothing = 0.6f)),
+                                    contentScale = ContentScale.Crop,
+                                )
+                            }
+                        },
+                    )
                 }
-                Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
-                    Text(preview.description.ifBlank { tr("暂无描述", "暂无描述") }, style = MiuixTheme.textStyles.body2)
-                }
-                GlassDialogButton(
-                    onClick = {
-                        runCatching { importCustomRearScreenApp(context, preview.uri).getOrThrow() }
-                            .onSuccess { importPreview = null; refreshKey++ }
-                            .onFailure { importError = it.message ?: tr("导入失败", "导入失败"); importPreview = null }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                ) { Text(tr("导入", "导入")) }
             }
         }
     }
@@ -3882,7 +4125,7 @@ private fun RearSwipeAppPicker(back: () -> Unit) {
         AppList(padding, scroll, 28) {
             item { RearAppSearchBar(query, onQueryChange = { query = it }) }
             if (visibleApps.isEmpty()) item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(18.dp)) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(18.dp)) {
                     Text(tr("没有匹配的应用", "没有匹配的应用"), style = MiuixTheme.textStyles.body2)
                 }
             }
@@ -3953,7 +4196,7 @@ private fun RearMusicApps(
                 AppList(listPadding, scroll, 112) {
                     if (visibleApps.isEmpty()) {
                         item {
-                            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(18.dp)) {
+                            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(18.dp)) {
                                 Text(
                                     if (matches == null) tr("category_search_loading", "正在搜索…")
                                     else tr("\u6ca1\u6709\u5339\u914d\u7684\u5e94\u7528", "\u6ca1\u6709\u5339\u914d\u7684\u5e94\u7528"),
@@ -4036,7 +4279,7 @@ private fun RearAppCard(
     val packageManager = LocalContext.current.packageManager
     Card(
         modifier = Modifier.fillMaxWidth().height(92.dp),
-        cornerRadius = 22.5.dp,
+        cornerRadius = 26.dp,
         insideMargin = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
         onClick = onCheckedChange,
         showIndication = true,
@@ -4378,7 +4621,7 @@ private fun ThemeAndColorPage(
                         appThemeStore.monetNotice.dismissCount < APP_MONET_NOTICE_DISMISS_LIMIT &&
                         !noticeClosedForVisit,
                 ) {
-                    Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+                    Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -4582,7 +4825,7 @@ private fun RestartSuggestionCard(
     onApply: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(22.5.dp)
+    val shape = RoundedCornerShape(26.dp)
     val backdrop = rememberLayerBackdrop()
     val animationScope = rememberCoroutineScope()
     val touchHighlight = remember(animationScope) {
@@ -4600,7 +4843,7 @@ private fun RestartSuggestionCard(
     }
     val surface = MiuixTheme.colorScheme.surfaceVariant.copy(alpha = .70f)
     val glassModifier = if (isRuntimeShaderSupported()) {
-        Modifier.drawBackdrop(
+        Modifier.drawAppGlassBackdrop(
             backdrop = backdrop,
             shape = { shape },
             effects = {
@@ -4704,7 +4947,7 @@ private fun RestartScopeCard(
         title,
         insideMargin = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp),
     )
-    Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+    Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
         targets.forEach { target ->
             Row(
                 Modifier.fillMaxWidth().clickable { onToggle(target) }
@@ -4747,25 +4990,13 @@ private fun RestartScopesConfirmationDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    WindowDialog(show = show, onDismissRequest = onDismiss) {
-        Text(
-            tr("确认重启所选作用域应用？", "确认重启所选作用域应用？"),
-            style = MiuixTheme.textStyles.title3,
-            fontWeight = FontWeight.Bold,
-        )
-        Text(
-            tr("重启后相关应用会暂时关闭，并在下次使用时重新启动。", "重启后相关应用会暂时关闭，并在下次使用时重新启动。"),
-            style = MiuixTheme.textStyles.body2,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            modifier = Modifier.padding(top = 8.dp),
-        )
-        Text(
-            selectedTargets.joinToString("、") { tr(it.title, it.title) },
-            style = MiuixTheme.textStyles.body1,
-            modifier = Modifier.padding(top = 12.dp),
-        )
-        Spacer(Modifier.height(16.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    WindowDialog(
+        show = show,
+        title = tr("确认重启所选作用域应用？", "确认重启所选作用域应用？"),
+        summary = "${tr("重启后相关应用会暂时关闭，并在下次使用时重新启动。", "重启后相关应用会暂时关闭，并在下次使用时重新启动。")}\n\n${selectedTargets.joinToString("、") { tr(it.title, it.title) }}",
+        onDismissRequest = onDismiss,
+    ) {
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             GlassDialogButton(onDismiss, Modifier.weight(1f)) { Text(tr("取消", "取消")) }
             GlassDialogButton(
                 onClick = onConfirm,
@@ -4789,51 +5020,40 @@ private fun RestartScopeDialog(
     var selectedTargets by remember(show) {
         mutableStateOf<Set<ScopeApplication>>(emptySet())
     }
-    WindowDialog(
+    AppMochiSheet(
         show = show,
         onDismissRequest = onDismiss,
+        initiallyExpanded = scrollableList,
     ) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                tr("\u91cd\u542f\u4f5c\u7528\u57df\u5e94\u7528", "\u91cd\u542f\u4f5c\u7528\u57df\u5e94\u7528"),
-                modifier = Modifier.fillMaxWidth(),
-                style = MiuixTheme.textStyles.title3,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Start,
-            )
+        AppMochiSheetHeader(
+            title = tr("\u91cd\u542f\u4f5c\u7528\u57df\u5e94\u7528", "\u91cd\u542f\u4f5c\u7528\u57df\u5e94\u7528"),
+            onClose = onDismiss,
+            onConfirm = { onRestart(selectedTargets) },
+            confirmEnabled = selectedTargets.isNotEmpty(),
+            confirmLabel = tr("\u91cd\u542f", "\u91cd\u542f"),
+        )
+        AppMochiSheetContent(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
                 tr("\u9009\u62e9\u9700\u8981\u91cd\u542f\u7684\u5e94\u7528", "\u9009\u62e9\u9700\u8981\u91cd\u542f\u7684\u5e94\u7528"),
-                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
                 style = MiuixTheme.textStyles.body2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                textAlign = TextAlign.Start,
             )
-            Column(if (scrollableList) Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()) else Modifier) {
-                ScopeRestartCheckboxes(
-                    selectedTargets = selectedTargets,
-                    onSelectedTargetsChange = { selectedTargets = it },
-                    availableTargets = availableTargets,
-                )
+            AppSheetListCard {
+                ScopeApplication.entries.filter { it in availableTargets }.forEach { target ->
+                    MochiSheetListRow(
+                        title = tr(target.title, target.title),
+                        checked = target in selectedTargets,
+                        onClick = {
+                            selectedTargets = if (target in selectedTargets) selectedTargets - target else selectedTargets + target
+                        },
+                    )
+                }
             }
             if (scrollableList) {
                 GlassDialogButton({ selectedTargets = availableTargets }, Modifier.fillMaxWidth()) { Text(tr("全选", "全选")) }
             }
             if (extraActions != null) {
-                Spacer(Modifier.height(4.dp))
                 extraActions(onDismiss)
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                GlassDialogButton(onDismiss, Modifier.weight(1f)) { Text(tr("\u53d6\u6d88", "\u53d6\u6d88")) }
-                GlassDialogButton(
-                    onClick = { onRestart(selectedTargets) },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                    enabled = selectedTargets.isNotEmpty(),
-                ) { Text(tr("\u91cd\u542f", "\u91cd\u542f")) }
             }
         }
     }
@@ -4876,9 +5096,29 @@ private fun Desktop(
     openPage: (PageId) -> Unit,
     back: () -> Unit,
 ) = AppPage(tr("桌面", "桌面"), back, restartScopes = setOf(ScopeApplication.DESKTOP)) { padding, scroll ->
+    val context = LocalContext.current
+    val isHomeSolidified by produceState(initialValue = false) {
+        value = withContext(Dispatchers.IO) { HomeApkSolidifier.isHomeSolidified(context) }
+    }
+    var showDesktopVersionNotice by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!isDesktopVersionNoticeDismissed(context)) {
+            delay(320)
+            showDesktopVersionNotice = true
+        }
+    }
+    DesktopVersionNoticeDialog(
+        show = showDesktopVersionNotice,
+        onDismissRequest = { showDesktopVersionNotice = false },
+        onGotIt = { showDesktopVersionNotice = false },
+        onDontShowAgain = {
+            dismissDesktopVersionNotice(context)
+            showDesktopVersionNotice = false
+        },
+    )
     AppList(padding, scroll) {
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SharedViewArrowPreference(
                     title = tr("文件夹", "文件夹"),
                     onClick = { openPage(PageId.DESKTOP_FOLDER) },
@@ -4901,6 +5141,27 @@ private fun Desktop(
                 )
             }
         }
+        item {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
+                SharedViewArrowPreference(
+                    title = tr("home_solidify_page_title", "桌面固化"),
+                    summary = if (isHomeSolidified) {
+                        tr("home_solidify_entry_active", "已固化 · 查看状态、同步配置、导出或解除固化")
+                    } else {
+                        tr("home_solidify_entry_inactive", "未固化 · 打包固化进桌面 APK、备份与管理")
+                    },
+                    onClick = { openPage(PageId.DESKTOP_SOLIDIFY) },
+                )
+            }
+        }
+        item {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
+                SharedViewArrowPreference(
+                    title = tr("homeCompatibilityTitle", "兼容性测试"),
+                    onClick = { openPage(PageId.DESKTOP_COMPATIBILITY) },
+                )
+            }
+        }
     }
 }
 
@@ -4913,7 +5174,6 @@ private fun DesktopFolderPage(
     AppList(padding, scroll) {
         item {
             Group(tr("文件夹", "文件夹")) {
-                HomeFolderBackgroundPreference(LocalDesktopSettingsChanged.current)
                 HomeFolderViewportPreferences(LocalDesktopSettingsChanged.current)
                 val columns = listOf(0, 4, 5, 6, HOME_FOLDER_CUSTOM_COLUMNS)
                 OverlayDropdownPreference(
@@ -5208,7 +5468,7 @@ private fun FrameworkPage(
             )
         }
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SharedViewArrowPreference(
                     title = tr("小窗", "小窗"),
                     onClick = { openPage(PageId.FRAMEWORK_FREEFORM) },
@@ -5378,7 +5638,7 @@ private fun SystemSettings(
 ) = AppPage(tr("系统设置", "系统设置"), back, restartScopes = setOf(ScopeApplication.SETTINGS, ScopeApplication.GOOGLE_PLAY_SERVICES, ScopeApplication.SOUND_EFFECT, ScopeApplication.MI_SETTINGS, ScopeApplication.SECURITY_CENTER)) { padding, scroll ->
     AppList(padding, scroll) {
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SharedViewArrowPreference(
                     title = tr("音效设置", "音效设置"),
                     onClick = { open(PageId.SETTINGS_SOUND) },
@@ -5685,7 +5945,7 @@ private fun SystemSettingsSectionPage(
         }
         if (section == PageId.SETTINGS_APP) item {
             SmallTitle(tr("小米设置", "小米设置"), insideMargin = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp))
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SwitchPreference(
                     title = tr("显示更多帧率选项", "显示更多帧率选项"),
                     summary = tr("在显示设置的刷新率列表中增加更多帧率选项。仅改变可选列表，不保证能修改真实帧率。", "在显示设置的刷新率列表中增加更多帧率选项。仅改变可选列表，不保证能修改真实帧率。"),
@@ -5699,7 +5959,7 @@ private fun SystemSettingsSectionPage(
         }
         if (section == PageId.SETTINGS_APP) item {
             SmallTitle(tr("界面自定义", "界面自定义"), insideMargin = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp))
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SwitchPreference(
                     title = tr("启用标题栏背景渐变模糊", "启用标题栏背景渐变模糊"),
                     summary = tr("settingsTitleBarBlurSummary", "仅作用于系统设置，跟随滚动渐显。重新启动设置应用后生效。"),
@@ -5749,7 +6009,7 @@ OverlayDropdownPreference(
             Group(tr("Google 服务", "Google 服务")) {
                 SwitchPreference(
                     title = tr("解除国行 GMS 限制", "解除国行 GMS 限制"),
-                    summary = tr("解除 Google Play 服务中的国行功能限制，Quick Share 可用性取决于设备支持。", "解除 Google Play 服务中的国行功能限制，Quick Share 可用性取决于设备支持。"),
+                    summary = tr("解除国行功能限制。通过 Quick Share 与 Apple 设备互传还需要 Quick Share 扩展和系统 AWDL 支持。", "解除国行功能限制。通过 Quick Share 与 Apple 设备互传还需要 Quick Share 扩展和系统 AWDL 支持。"),
                     checked = gmsUnlockSettings.enabled,
                     onCheckedChange = { enabled ->
                         gmsUnlockStore.update(soundEffectService) { it.copy(enabled = enabled) }
@@ -5955,7 +6215,7 @@ private fun DeviceProfileEditor(
     )
     AppList(padding, scroll) {
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
                 SharedViewArrowPreference(title = tr("预设库", "预设库"), onClick = openPresets)
                 SharedViewArrowPreference(title = tr("device_profile_restore_all", "一键恢复所有参数与信息"), onClick = { showRestore = true })
             }
@@ -6102,7 +6362,7 @@ private fun TutorialDeviceCardSettings(
     }
     AppList(padding, scroll) {
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
 OverlayDropdownPreference(
                     title = tr("我的设备界面样式", "我的设备界面样式"),
                     items = listOf(tr("系统默认", "系统默认"), tr("样式1", "样式1"), tr("样式2", "样式2"), tr("样式3", "样式3"), tr("样式4", "样式4")),
@@ -6130,7 +6390,7 @@ OverlayDropdownPreference(
         }
         if (style == DEVICE_INTERFACE_STYLE_SYSTEM) {
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     DeviceAppearanceAssetPreference(appearance, APPEARANCE_SLOT_LOGO, tr("自定义LOGO", "自定义LOGO"), update)
                 }
             }
@@ -6517,7 +6777,7 @@ private fun SettingsAppearancePage(
     AppPage(if (home) tr("设置主界面背景", "设置主界面背景") else tr("我的设备界面背景", "我的设备界面背景"), back) { padding, scroll ->
         AppList(padding, scroll) {
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(16.dp)) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(16.dp)) {
                     Box(
                         Modifier.fillMaxWidth(0.34f).aspectRatio(9f / 19.5f).align(Alignment.CenterHorizontally)
                             .clip(RoundedCornerShape(12.dp)).background(MiuixTheme.colorScheme.surfaceVariant),
@@ -6564,7 +6824,7 @@ private fun SettingsAppearancePage(
                 }
             }
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     SwitchPreference(
                         title = tr("启用自定义背景", "启用自定义背景"),
                         checked = enabled,
@@ -6634,29 +6894,22 @@ internal fun DeviceProfileFieldDialog(
 ) {
     var value by remember(title, current) { mutableStateOf(current) }
     val error = validationError?.invoke(value.trim())
-    WindowDialog(show = true, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(title, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            TextField(
-                value = value,
-                onValueChange = { value = it.take(256) },
-                label = inputLabel ?: tr("参数值", "参数值"),
-                useLabelAsPlaceholder = true,
-                singleLine = true,
-                cornerRadius = 999.dp,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onDismiss, Modifier.weight(1f)) { Text(tr("取消", "取消")) }
-                GlassDialogButton(
-                    onClick = { onSave(value.trim()) },
-                    modifier = Modifier.weight(1f),
-                    enabled = error == null,
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                ) { Text(tr("保存", "保存")) }
-            }
-            if (error != null) Text(error, color = ComposeColor(0xFFE05353), style = MiuixTheme.textStyles.body2)
-        }
+    AppInputSheet(
+        show = true,
+        title = title,
+        onDismissRequest = onDismiss,
+        onConfirm = { onSave(value.trim()) },
+        confirmEnabled = error == null,
+        confirmLabel = tr("保存", "保存"),
+    ) {
+        MochiFormField(
+            value = value,
+            onValueChange = { value = it.take(256) },
+            label = inputLabel ?: tr("参数值", "参数值"),
+            useLabelAsPlaceholder = true,
+            singleLine = true,
+        )
+        if (error != null) Text(error, color = ComposeColor(0xFFE05353), style = MiuixTheme.textStyles.body2)
     }
 }
 
@@ -6699,12 +6952,12 @@ private fun ServiceCard(service: XposedService?, monetEnabled: Boolean) {
     }
     Card(
         Modifier.fillMaxWidth().aspectRatio(cardRatio),
-        cornerRadius = 22.5.dp,
+        cornerRadius = 26.dp,
         colors = CardDefaults.defaultColors(cardColor.copy(alpha = .43f)),
         insideMargin = PaddingValues(0.dp),
         onClick = { scope.launch { openHookFrameworkManager(context) } },
     ) {
-        BoxWithConstraints(Modifier.fillMaxSize().clip(RoundedCornerShape(22.5.dp))) {
+        BoxWithConstraints(Modifier.fillMaxSize().clip(RoundedCornerShape(26.dp))) {
             val horizontalPadding = maxWidth * .050f
             val verticalPadding = maxWidth * .050f
             val cardWidth = maxWidth
@@ -6763,13 +7016,13 @@ internal fun Group(
 ) {
     Column(Modifier.fillMaxWidth()) {
         SmallTitle(title, insideMargin = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp))
-        Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = insideMargin) { content() }
+        Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = insideMargin) { content() }
     }
 }
 
 @Composable
 private fun Entry(title: String, enabled: Boolean = true, click: () -> Unit) {
-    Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) { SharedViewArrowPreference(title = title, onClick = click, enabled = enabled) }
+    Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) { SharedViewArrowPreference(title = title, onClick = click, enabled = enabled) }
 }
 
 @Composable
@@ -6850,6 +7103,7 @@ private fun Detail(
         )
         PageId.MODULE_LOGS -> ModuleLogsPage(back)
         PageId.SHADE -> Shade(openPage, back)
+        PageId.POWER_MENU -> PowerMenuPage(back)
         PageId.SHADE_SOFT_GLASS,
         PageId.SHADE_CLEAR_FROST,
         PageId.SHADE_INTERFACE,
@@ -6860,6 +7114,9 @@ private fun Detail(
         PageId.DESKTOP_ICONS_AND_MATERIAL -> DesktopIconsAndMaterialPage(homeMaterialSettings, updateHomeMaterial, openPage, back)
         PageId.DESKTOP_LAUNCH_ANIMATION -> DesktopLaunchAnimationPage(openPage, back)
         PageId.DESKTOP_RECENTS -> DesktopRecentsPage(homeRecentsSettings, updateHomeRecents, back)
+        PageId.DESKTOP_SHORTCUT_MENU -> HomeShortcutMenuPage(back, LocalDesktopSettingsChanged.current)
+        PageId.DESKTOP_COMPATIBILITY -> HomeCompatibilityPage(back)
+        PageId.DESKTOP_SOLIDIFY -> HomeSolidifyPage(back)
         PageId.DESKTOP_MATERIAL -> HomeMaterialPage(back)
         PageId.DESKTOP_CUSTOM_ICONS -> HomeCustomIconsPage(
             onDesktopChanged = LocalDesktopSettingsChanged.current,
@@ -6929,12 +7186,18 @@ private fun Detail(
         PageId.LOCK_WIDGETS,
         PageId.LOCK_BOTTOM_SHORTCUTS -> LockSectionPage(page, settings, lockscreenCapsuleSettings, update, openPage, back)
         PageId.CUSTOM_DEPTH_WALLPAPER -> CustomDepthWallpaperPage(back)
+        PageId.DYNAMIC_WALLPAPER_LIBRARY -> DynamicWallpaperLibraryPage(
+            onOpenCloud = { openPage(PageId.DYNAMIC_WALLPAPER_CLOUD) },
+            back = back,
+        )
+        PageId.DYNAMIC_WALLPAPER_CLOUD -> DynamicWallpaperCloudPage(back)
         PageId.LOCKSCREEN_CLOCK_FONT_LIBRARY -> LockscreenClockFontLibraryPage(back)
         PageId.LOCKSCREEN_MUSIC -> MusicLockscreenPage(settings, update, openPage, back)
         PageId.LOCKSCREEN_LYRIC_SOURCES -> MusicLockscreenLyricSourcePage(back)
         PageId.LOCKSCREEN_LYRIC_OFFSETS -> LyricOffsetPage(back)
         PageId.LOCKSCREEN_CAPSULE -> LockscreenCapsule(lockscreenCapsuleSettings, updateLockscreenCapsule, back)
         PageId.LOCKSCREEN_SHORTCUT_BACKGROUND -> LockscreenShortcutBackgroundPage(back)
+        PageId.LOCKSCREEN_CURTAIN_UNLOCK -> LockscreenCurtainUnlockPage(back)
         PageId.LIFT_TO_WAKE_SCHEDULE -> LiftToWakeSchedulePage(back)
         PageId.LOCKSCREEN_WIDGET_EDITOR -> LockscreenWidgetEditor(settings, update, back)
         PageId.LOCKSCREEN_WIDGET_BACKGROUND -> LockscreenWidgetBackgroundSettings(settings, update, back)
@@ -6948,6 +7211,7 @@ private fun Detail(
         PageId.CAMERA_GALLERY_EDITOR -> CameraSectionPage(page, cameras, updateCamera, openPage, back)
         PageId.CAMERA_WATERMARKS -> CameraWatermarkPage(cameras.watermark, cameras.customWatermarkModel, { transform -> updateCamera { it.copy(watermark = transform(it.watermark)) } }, back)
         PageId.CAMERA_SHUTTER_SOUNDS -> CameraShutterPage(cameras.shutter, { transform -> updateCamera { it.copy(shutter = transform(it.shutter)) } }, back)
+        PageId.CAMERA_LEGENDARY_IMAGE -> LegendaryImagePage(cameras, updateCamera, back)
         PageId.CAMERA_PALETTE -> CameraPalette(cameras, updateCamera, back)
         PageId.SYSTEM_UPDATE -> SystemUpdate(openPage, back)
         PageId.SYSTEM_UPDATE_APPEARANCE,
@@ -7107,101 +7371,93 @@ private fun NotificationSimulationDialog(
         if (sent) onDismiss()
     }
 
-    WindowDialog(
+    AppInputSheet(
         show = true,
+        title = tr("normal_notification_simulation", "普通通知模拟"),
         onDismissRequest = onDismiss,
-        includeImePadding = false,
+        onConfirm = ::sendNotification,
+        confirmLabel = tr("send", "发送"),
+        initiallyExpanded = true,
     ) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        MochiFormField(
+            value = title,
+            onValueChange = { title = it.take(100) },
+            label = tr("notification_title", "通知标题"),
+            singleLine = true,
+        )
+        MochiFormField(
+            value = content,
+            onValueChange = { content = it.take(500) },
+            label = tr("notification_content", "通知内容"),
+            singleLine = false,
+            maxLines = 4,
+        )
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
-                tr("normal_notification_simulation", "普通通知模拟"),
-                style = MiuixTheme.textStyles.title3,
-                fontWeight = FontWeight.Bold,
+                tr("notification_count", "模拟通知数量"),
+                style = MiuixTheme.textStyles.body1,
+                fontWeight = FontWeight.Medium,
             )
-            TextField(
-                value = title,
-                onValueChange = { title = it.take(100) },
-                label = tr("notification_title", "通知标题"),
-                useLabelAsPlaceholder = true,
-                singleLine = true,
-                cornerRadius = 999.dp,
-                modifier = Modifier.fillMaxWidth(),
+            Text(
+                normalNotificationCount.toString(),
+                style = MiuixTheme.textStyles.body1,
+                fontWeight = FontWeight.Medium,
             )
-            TextField(
-                value = content,
-                onValueChange = { content = it.take(500) },
-                label = tr("notification_content", "通知内容"),
-                useLabelAsPlaceholder = true,
-                singleLine = false,
-                cornerRadius = 24.dp,
-                modifier = Modifier.fillMaxWidth(),
+        }
+        Slider(
+            value = normalNotificationCount.toFloat(),
+            onValueChange = { normalNotificationCount = it.roundToInt().coerceIn(1, 10) },
+            valueRange = 1f..10f,
+            steps = 8,
+            showKeyPoints = true,
+            hapticEffect = SliderDefaults.SliderHapticEffect.Step,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                tr("notification_interval", "发送间隔"),
+                style = MiuixTheme.textStyles.body1,
+                fontWeight = FontWeight.Medium,
             )
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    tr("notification_count", "模拟通知数量"),
-                    style = MiuixTheme.textStyles.body1,
-                    fontWeight = FontWeight.Medium,
-                )
-                Text(
-                    normalNotificationCount.toString(),
-                    style = MiuixTheme.textStyles.body1,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-            Slider(
-                value = normalNotificationCount.toFloat(),
-                onValueChange = { normalNotificationCount = it.roundToInt().coerceIn(1, 10) },
-                valueRange = 1f..10f,
-                steps = 8,
-                showKeyPoints = true,
-                hapticEffect = SliderDefaults.SliderHapticEffect.Step,
-                modifier = Modifier.fillMaxWidth(),
+            Text(
+                "${normalIntervalsMs[normalIntervalIndex] / 1_000}s",
+                style = MiuixTheme.textStyles.body1,
+                fontWeight = FontWeight.Medium,
             )
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    tr("notification_interval", "发送间隔"),
-                    style = MiuixTheme.textStyles.body1,
-                    fontWeight = FontWeight.Medium,
-                )
-                Text(
-                    "${normalIntervalsMs[normalIntervalIndex] / 1_000}s",
-                    style = MiuixTheme.textStyles.body1,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-            Slider(
-                value = normalIntervalIndex.toFloat(),
-                onValueChange = { normalIntervalIndex = it.roundToInt().coerceIn(normalIntervalsMs.indices) },
-                valueRange = 0f..normalIntervalsMs.lastIndex.toFloat(),
-                steps = normalIntervalsMs.size - 2,
-                showKeyPoints = true,
-                hapticEffect = SliderDefaults.SliderHapticEffect.Step,
-                modifier = Modifier.fillMaxWidth(),
+        }
+        Slider(
+            value = normalIntervalIndex.toFloat(),
+            onValueChange = { normalIntervalIndex = it.roundToInt().coerceIn(normalIntervalsMs.indices) },
+            valueRange = 0f..normalIntervalsMs.lastIndex.toFloat(),
+            steps = normalIntervalsMs.size - 2,
+            showKeyPoints = true,
+            hapticEffect = SliderDefaults.SliderHapticEffect.Step,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        AppSheetListCard {
+            MochiSheetListRow(
+                title = tr("notification_delay_first", "首条通知在设定的发送间隔结束后发送"),
+                trailing = {
+                    Switch(
+                        checked = delayFirstNormalNotification,
+                        onCheckedChange = { delayFirstNormalNotification = it },
+                    )
+                },
             )
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    tr("notification_delay_first", "首条通知在设定的发送间隔结束后发送"),
-                    modifier = Modifier.weight(1f),
-                    style = MiuixTheme.textStyles.body1,
-                )
-                Switch(
-                    checked = delayFirstNormalNotification,
-                    onCheckedChange = { delayFirstNormalNotification = it },
-                )
-            }
-            GlassDialogButton(
+            MochiSheetListRow(
+                title = tr(
+                    if (hasNormalNotificationImage) "notification_image_uploaded" else "notification_image_upload",
+                    if (hasNormalNotificationImage) "上传通知图片（已上传）" else "上传通知图片",
+                ),
+                chevron = true,
                 onClick = {
                     if (hasNormalNotificationImage) {
                         NotificationSimulator.clearNormalImage(context)
@@ -7210,23 +7466,7 @@ private fun NotificationSimulationDialog(
                         pickNormalNotificationImage.launch(arrayOf("image/*"))
                     }
                 },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    tr(
-                        if (hasNormalNotificationImage) "notification_image_uploaded" else "notification_image_upload",
-                        if (hasNormalNotificationImage) "上传通知图片（已上传）" else "上传通知图片",
-                    ),
-                )
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onDismiss, Modifier.weight(1f)) { Text(tr("cancel", "取消")) }
-                GlassDialogButton(
-                    onClick = ::sendNotification,
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                ) { Text(tr("send", "发送")) }
-            }
+            )
         }
     }
 }
@@ -7450,51 +7690,33 @@ private fun SimulateMediaNotificationPage(
         }
     }
 
-    WindowDialog(show = showMetadataDialog, onDismissRequest = { showMetadataDialog = false }) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                tr("media_notification_edit_metadata", "编辑媒体信息"),
-                style = MiuixTheme.textStyles.title3,
-                fontWeight = FontWeight.Bold,
-            )
-            TextField(
-                value = titleDraft,
-                onValueChange = { titleDraft = it.take(100) },
-                label = tr("media_notification_title_label", "标题"),
-                useLabelAsPlaceholder = true,
-                singleLine = true,
-                cornerRadius = 999.dp,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            TextField(
-                value = artistDraft,
-                onValueChange = { artistDraft = it.take(100) },
-                label = tr("media_notification_artist_label", "Artist"),
-                useLabelAsPlaceholder = true,
-                singleLine = true,
-                cornerRadius = 999.dp,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(
-                    onClick = { showMetadataDialog = false },
-                    modifier = Modifier.weight(1f),
-                ) { Text(tr("取消", "取消")) }
-                GlassDialogButton(
-                    onClick = {
-                        if (titleDraft.isNotBlank() && artistDraft.isNotBlank()) {
-                            title = titleDraft.trim()
-                            artist = artistDraft.trim()
-                            MediaNotificationSimulator.saveMetadata(context, title, artist)
-                            showMetadataDialog = false
-                        }
-                    },
-                    enabled = titleDraft.isNotBlank() && artistDraft.isNotBlank(),
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                ) { Text(tr("保存", "保存")) }
+    AppInputSheet(
+        show = showMetadataDialog,
+        title = tr("media_notification_edit_metadata", "编辑媒体信息"),
+        onDismissRequest = { showMetadataDialog = false },
+        onConfirm = {
+            if (titleDraft.isNotBlank() && artistDraft.isNotBlank()) {
+                title = titleDraft.trim()
+                artist = artistDraft.trim()
+                MediaNotificationSimulator.saveMetadata(context, title, artist)
+                showMetadataDialog = false
             }
-        }
+        },
+        confirmEnabled = titleDraft.isNotBlank() && artistDraft.isNotBlank(),
+        confirmLabel = tr("保存", "保存"),
+    ) {
+        MochiFormField(
+            value = titleDraft,
+            onValueChange = { titleDraft = it.take(100) },
+            label = tr("media_notification_title_label", "标题"),
+            singleLine = true,
+        )
+        MochiFormField(
+            value = artistDraft,
+            onValueChange = { artistDraft = it.take(100) },
+            label = tr("media_notification_artist_label", "Artist"),
+            singleLine = true,
+        )
     }
 }
 
@@ -7569,7 +7791,7 @@ private fun SuperXiaoAi(
 ) = AppPage(tr("超级小爱与输入法", "超级小爱与输入法"), back, restartScopes = setOf(ScopeApplication.SUPER_XIAOAI, ScopeApplication.SUPER_XIAOAI_IME)) { padding, scroll ->
     AppList(padding, scroll, 28) {
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SharedViewArrowPreference(
                     title = tr("superXiaoAiAssistantSectionTitle", "超级小爱"),
                     onClick = { openPage(PageId.SUPER_XIAOAI_ASSISTANT) },
@@ -7676,7 +7898,7 @@ private fun SystemUpdate(
 ) = AppPage(tr("\u7cfb\u7edf\u66f4\u65b0", "\u7cfb\u7edf\u66f4\u65b0"), back, restartScopes = setOf(ScopeApplication.SYSTEM_UPDATE)) { padding, scroll ->
     AppList(padding, scroll, 28) {
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SharedViewArrowPreference(
                     title = tr("界面自定义", "界面自定义"),
                     onClick = { openPage(PageId.SYSTEM_UPDATE_APPEARANCE) },
@@ -7823,27 +8045,20 @@ private fun SystemUpdateVersionDialog(
     onSave: (String) -> Unit,
 ) {
     var value by remember(title, current) { mutableStateOf(current) }
-    WindowDialog(show = true, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(title, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            TextField(
-                value = value,
-                onValueChange = { value = it.take(128) },
-                label = tr("\u7248\u672c\u53f7", "\u7248\u672c\u53f7"),
-                useLabelAsPlaceholder = true,
-                singleLine = true,
-                cornerRadius = 999.dp,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onDismiss, Modifier.weight(1f)) { Text(tr("\u53d6\u6d88", "\u53d6\u6d88")) }
-                GlassDialogButton(
-                    onClick = { onSave(value.trim()) },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                ) { Text(tr("\u4fdd\u5b58", "\u4fdd\u5b58")) }
-            }
-        }
+    AppInputSheet(
+        show = true,
+        title = title,
+        onDismissRequest = onDismiss,
+        onConfirm = { onSave(value.trim()) },
+        confirmLabel = tr("\u4fdd\u5b58", "\u4fdd\u5b58"),
+    ) {
+        MochiFormField(
+            value = value,
+            onValueChange = { value = it.take(128) },
+            label = tr("\u7248\u672c\u53f7", "\u7248\u672c\u53f7"),
+            useLabelAsPlaceholder = true,
+            singleLine = true,
+        )
     }
 }
 
@@ -7899,6 +8114,8 @@ private fun IosNotificationCenterPage(
     var shortcutOffsetDp by remember { mutableIntStateOf(shortcutStore.bottomOffsetDp) }
     val widgetStore = remember(context) { IosNotificationWidgetSettingsStore(context) }
     var showLockscreenWidget by remember { mutableStateOf(widgetStore.enabled) }
+    val bottomTextStore = remember(context) { IosNotificationBottomTextSettingsStore(context) }
+    var followLockscreenBottomText by remember { mutableStateOf(bottomTextStore.enabled) }
     val layoutStore = remember(context) { IosNotificationLayoutSettingsStore(context) }
     var headerGapDp by remember { mutableIntStateOf(layoutStore.headerGapDp) }
     LaunchedEffect(service) {
@@ -7909,6 +8126,7 @@ private fun IosNotificationCenterPage(
         service?.let(offsetStore::syncRemote)
         service?.let(shortcutStore::syncRemote)
         service?.let(widgetStore::syncRemote)
+        service?.let(bottomTextStore::syncRemote)
         service?.let(layoutStore::syncRemote)
         iosSettings = iosStore.settings
         stagedExpansion = expansionStore.enabled
@@ -7918,6 +8136,7 @@ private fun IosNotificationCenterPage(
         showLockscreenShortcuts = shortcutStore.enabled
         shortcutOffsetDp = shortcutStore.bottomOffsetDp
         showLockscreenWidget = widgetStore.enabled
+        followLockscreenBottomText = bottomTextStore.enabled
         headerGapDp = layoutStore.headerGapDp
     }
     AppPage(tr("iosNotificationCenter", "iOS 风格通知中心"), back, restartScopes = setOf(ScopeApplication.SYSTEM_UI, ScopeApplication.AOD, ScopeApplication.THEME_MANAGER)) { p, scroll ->
@@ -7959,6 +8178,15 @@ private fun IosNotificationCenterPage(
                             onCheckedChange = { enabled ->
                                 widgetStore.update(service, enabled)
                                 showLockscreenWidget = widgetStore.enabled
+                            },
+                        )
+                        SwitchPreference(
+                            title = tr("iosNotificationFollowLockscreenBottomText", "跟随锁屏底部文本"),
+                            summary = tr("iosNotificationFollowLockscreenBottomTextSummary", "在 iOS 风格通知中心底部显示与锁屏一致的自定义底部文本"),
+                            checked = followLockscreenBottomText,
+                            onCheckedChange = { enabled ->
+                                bottomTextStore.update(service, enabled)
+                                followLockscreenBottomText = bottomTextStore.enabled
                             },
                         )
                         OverlayDropdownPreference(
@@ -8065,7 +8293,7 @@ private fun IosNotificationClockGlassPage(back: () -> Unit) {
         restartScopes = setOf(ScopeApplication.SYSTEM_UI, ScopeApplication.AOD, ScopeApplication.THEME_MANAGER)) { padding, scroll ->
         AppList(padding, scroll, 28) {
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     SwitchPreference(
                         title = tr("iosNotificationClockGlassEnabled", "启用大时钟柔光玻璃调整"),
                         checked = value.enabled,
@@ -8258,31 +8486,25 @@ private fun IosNotificationHeaderTextDialog(
     onDismiss: () -> Unit,
 ) {
     var draft by remember(current) { mutableStateOf(current) }
-    WindowDialog(show = true, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(tr("iosNotificationHeaderEditText", "设置横条文本"), style = MiuixTheme.textStyles.title3)
-            TextField(
-                value = draft,
-                onValueChange = { draft = it.take(160) },
-                label = tr("iosNotificationHeaderTextInput", "输入文本"),
-                useLabelAsPlaceholder = true,
-                singleLine = true,
-                cornerRadius = 16.dp,
-                modifier = Modifier.fillMaxWidth(),
+    AppInputSheet(
+        show = true,
+        title = tr("iosNotificationHeaderEditText", "设置横条文本"),
+        onDismissRequest = onDismiss,
+        onConfirm = { onSave(draft.trim()) },
+        confirmLabel = tr("iosNotificationHeaderSave", "保存"),
+    ) {
+        MochiFormField(
+            value = draft,
+            onValueChange = { draft = it.take(160) },
+            label = tr("iosNotificationHeaderTextInput", "输入文本"),
+            useLabelAsPlaceholder = true,
+            singleLine = true,
+        )
+        AppSheetListCard {
+            MochiSheetListRow(
+                title = tr("iosNotificationHeaderRestoreDefault", "恢复默认"),
+                onClick = { draft = "" },
             )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                GlassDialogButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
-                    Text(tr("iosNotificationHeaderCancel", "取消"))
-                }
-                GlassDialogButton(onClick = { draft = "" }, modifier = Modifier.weight(1f)) {
-                    Text(tr("iosNotificationHeaderRestoreDefault", "恢复默认"))
-                }
-            }
-            GlassDialogButton(
-                onClick = { onSave(draft.trim()) },
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColorsPrimary(),
-            ) { Text(tr("iosNotificationHeaderSave", "保存")) }
         }
     }
 }
@@ -8329,40 +8551,52 @@ private fun IosNotificationHeaderIconDialog(
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         }.getOrNull()
     }
-    WindowDialog(show = true, onDismissRequest = { if (!busy) onDismiss() }) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(tr("iosNotificationHeaderEditIcon", "设置横条图标"), style = MiuixTheme.textStyles.title3)
-            if (preview == null) {
-                Text(tr("iosNotificationHeaderNotImported", "未导入"), style = MiuixTheme.textStyles.body2)
-            } else {
-                Image(
-                    bitmap = preview.asImageBitmap(),
-                    contentDescription = tr("iosNotificationHeaderIconPreview", "横条图标预览"),
-                    modifier = Modifier.size(56.dp),
-                    contentScale = ContentScale.Fit,
+    AppMochiSheet(show = true, onDismissRequest = { if (!busy) onDismiss() }, dismissEnabled = !busy) {
+        AppMochiSheetHeader(
+            title = tr("iosNotificationHeaderEditIcon", "设置横条图标"),
+            onClose = onDismiss,
+            onConfirm = { onSave(draft) },
+            closeEnabled = !busy,
+            confirmEnabled = !busy,
+            confirmLabel = tr("iosNotificationHeaderSave", "保存"),
+        )
+        AppMochiSheetContent(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Box(
+                Modifier.fillMaxWidth()
+                    .clip(SmoothRoundedCornerShape(20.dp, smoothing = 0.6f))
+                    .background(MiuixTheme.colorScheme.surfaceContainer)
+                    .padding(vertical = 24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (preview == null) {
+                    Text(
+                        tr("iosNotificationHeaderNotImported", "未导入"),
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                } else {
+                    Image(
+                        bitmap = preview.asImageBitmap(),
+                        contentDescription = tr("iosNotificationHeaderIconPreview", "横条图标预览"),
+                        modifier = Modifier.size(64.dp),
+                        contentScale = ContentScale.Fit,
+                    )
+                }
+            }
+            AppSheetListCard {
+                MochiSheetListRow(
+                    title = tr("iosNotificationHeaderImport", "导入"),
+                    chevron = true,
+                    enabled = !busy,
+                    onClick = { picker.launch(arrayOf("image/*")) },
+                )
+                MochiSheetListRow(
+                    title = tr("iosNotificationHeaderRestoreDefault", "恢复默认"),
+                    destructive = true,
+                    enabled = !busy && draft.isNotEmpty(),
+                    onClick = { draft = "" },
                 )
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                GlassDialogButton(
-                    onClick = { picker.launch(arrayOf("image/*")) },
-                    modifier = Modifier.weight(1f),
-                    enabled = !busy,
-                ) { Text(tr("iosNotificationHeaderImport", "导入")) }
-                GlassDialogButton(
-                    onClick = { draft = "" },
-                    modifier = Modifier.weight(1f),
-                    enabled = !busy,
-                ) { Text(tr("iosNotificationHeaderRestoreDefault", "恢复默认")) }
-            }
-            GlassDialogButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
-                Text(tr("iosNotificationHeaderCancel", "取消"))
-            }
-            GlassDialogButton(
-                onClick = { onSave(draft) },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !busy,
-                colors = ButtonDefaults.buttonColorsPrimary(),
-            ) { Text(tr("iosNotificationHeaderSave", "保存")) }
         }
     }
 }
@@ -8378,7 +8612,7 @@ private fun Shade(
 )) { p, scroll ->
     AppList(p, scroll, 28) {
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SharedViewArrowPreference(
                     title = tr("柔光玻璃", "柔光玻璃"),
                     onClick = { openPage(PageId.SHADE_SOFT_GLASS) },
@@ -8394,6 +8628,10 @@ private fun Shade(
                 SharedViewArrowPreference(
                     title = tr("音量面板", "音量面板"),
                     onClick = { openPage(PageId.SHADE_VOLUME_PANEL) },
+                )
+                SharedViewArrowPreference(
+                    title = tr("power_menu_title", "电源菜单"),
+                    onClick = { openPage(PageId.POWER_MENU) },
                 )
             }
         }
@@ -8519,6 +8757,7 @@ private fun ShadeSectionPage(
                 )
                 SwitchPreference(
                     title = tr("\u53bb\u9664\u65f6\u949f\u6750\u8d28\u5bf9\u52a8\u6001\u58c1\u7eb8\u548c\u8d85\u7ea7\u58c1\u7eb8\u7684\u9650\u5236", "\u53bb\u9664\u65f6\u949f\u6750\u8d28\u5bf9\u52a8\u6001\u58c1\u7eb8\u548c\u8d85\u7ea7\u58c1\u7eb8\u7684\u9650\u5236"),
+                    summary = tr("clock_glass_summary", "为各类锁屏时钟添加玻璃材质。"),
                     checked = s.removeClockMaterialLimit,
                     onCheckedChange = { enabled ->
                         update { it.copy(removeClockMaterialLimit = enabled) }
@@ -8556,7 +8795,7 @@ internal fun SoftGlassHeaderTabs(tabs: List<String>, selected: Int, widthScale: 
             shading = false,
             fallback = Modifier.clip(glassShape).background(fallbackFill, glassShape),
         )
-    } else if (backdrop != null && isRuntimeShaderSupported()) Modifier.drawBackdrop(
+    } else if (backdrop != null && isRuntimeShaderSupported()) Modifier.drawAppGlassBackdrop(
         backdrop = backdrop,
         shape = { shape },
         effects = {
@@ -8987,9 +9226,35 @@ private fun VolumePanelPreferences(
     val changed = LocalNotificationSettingsChanged.current
     val store = remember(context) { VolumePanelGlassSettingsStore(context) }
     var useGlobal by remember { mutableStateOf(store.useGlobal) }
+    val os4100Store = remember(context) { Os4100PortSettingsStore(context) }
+    var os4100 by remember { mutableStateOf(os4100Store.settings) }
     LaunchedEffect(service) {
         service?.let(store::syncRemote)
+        service?.let(os4100Store::syncRemote)
         useGlobal = store.useGlobal
+        os4100 = os4100Store.settings
+    }
+    SwitchPreference(
+        title = tr("多应用音量调整优化", "多应用音量调整优化"),
+        summary = tr("多个应用同时播放时，展开音量条可单独调节各应用音量", "多个应用同时播放时，展开音量条可单独调节各应用音量"),
+        checked = os4100.multiAppVolumeOpt,
+        onCheckedChange = { enabled ->
+            os4100Store.update(service) { it.copy(multiAppVolumeOpt = enabled) }
+            os4100 = os4100Store.settings
+            changed()
+        },
+    )
+    AnimatedVisibility(visible = os4100.multiAppVolumeOpt) {
+        SwitchPreference(
+            title = tr("隐藏原版多应用音量入口", "隐藏原版多应用音量入口"),
+            summary = tr("需在模块作用域中勾选「音质音效」", "需在模块作用域中勾选「音质音效」"),
+            checked = os4100.hideVolumeEntry,
+            onCheckedChange = { hide ->
+                os4100Store.update(service) { it.copy(hideVolumeEntry = hide) }
+                os4100 = os4100Store.settings
+                changed()
+            },
+        )
     }
     SwitchPreference(
         title = tr("\u542f\u7528\u6750\u8d28\u8c03\u6574", "\u542f\u7528\u6750\u8d28\u8c03\u6574"),
@@ -9113,6 +9378,12 @@ private fun GestureHandleStylePage(back: () -> Unit) {
     }
     var hideGlobal by remember { mutableStateOf(localPrefs.getBoolean(KEY_HIDE_GLOBAL_GESTURE_HANDLE, false)) }
     var customEnabled by remember { mutableStateOf(localPrefs.getBoolean(KEY_GESTURE_HANDLE_CUSTOM_ENABLED, false)) }
+    val materialStore = remember(context) { GestureHandleBlurSettingsStore(context) }
+    var material by remember { mutableStateOf(materialStore.settings) }
+    fun saveMaterial(value: GestureHandleBlurSettings) {
+        materialStore.update(service, value)
+        material = materialStore.settings
+    }
     var length by remember { mutableFloatStateOf(localPrefs.getFloat(KEY_GESTURE_HANDLE_LENGTH, 120f)) }
     var height by remember { mutableFloatStateOf(localPrefs.getFloat(KEY_GESTURE_HANDLE_HEIGHT, 5f)) }
     var bottom by remember { mutableFloatStateOf(localPrefs.getFloat(KEY_GESTURE_HANDLE_BOTTOM, 6f)) }
@@ -9135,7 +9406,7 @@ private fun GestureHandleStylePage(back: () -> Unit) {
     AppPage(tr("手势提示线样式自定义", "手势提示线样式自定义"), back, restartScopes = setOf(ScopeApplication.SYSTEM_UI)) { p, scroll ->
         AppList(p, scroll, 28) {
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     SwitchPreference(
                         title = tr("手势提示线样式自定义", "手势提示线样式自定义"),
                         checked = customEnabled,
@@ -9145,7 +9416,7 @@ private fun GestureHandleStylePage(back: () -> Unit) {
                 }
             }
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     SharedViewArrowPreference(
                         title = tr("调整项目", "调整项目"),
                         enabled = enabled && customEnabled,
@@ -9167,8 +9438,34 @@ private fun GestureHandleStylePage(back: () -> Unit) {
                         }
                     }
                     if (hookMask and GESTURE_HANDLE_HOOK_OPACITY != 0) {
-                        ParameterIntSlide(tr("手势提示线不透明度", "手势提示线不透明度"), opacity, 0..100, "%", 100, enabled = enabled && customEnabled) {
+                        ParameterIntSlide(tr("手势提示线不透明度", "手势提示线不透明度"), opacity, 0..100, "%", 100, enabled = enabled && customEnabled && !material.enabled) {
                             opacity = it; edit { putInt(KEY_GESTURE_HANDLE_OPACITY, it) }
+                        }
+                    }
+                }
+            }
+            item {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
+                    SwitchPreference(
+                        title = tr("手势提示线模糊材质", "手势提示线模糊材质"),
+                        checked = material.enabled,
+                        enabled = enabled,
+                        onCheckedChange = { saveMaterial(material.copy(enabled = it)) },
+                    )
+                    AnimatedVisibility(
+                        visible = material.enabled,
+                        enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
+                        exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
+                    ) {
+                        Column {
+                            ParameterIntSlide(
+                                tr("不透明度", "不透明度"), material.opacity, 0..100, "%",
+                                GESTURE_MATERIAL_OPACITY_DEFAULT, enabled = enabled,
+                            ) { saveMaterial(material.copy(opacity = it)) }
+                            ParameterIntSlide(
+                                tr("gestureHandleMaterialBlur", "模糊度"), material.blur, 0..100, "%",
+                                GESTURE_MATERIAL_BLUR_DEFAULT, enabled = enabled,
+                            ) { saveMaterial(material.copy(blur = it)) }
                         }
                     }
                 }
@@ -9205,20 +9502,22 @@ private fun SelectionCheckboxDialog(
     onDismiss: () -> Unit, onApply: (Int) -> Unit,
 ) {
     var selected by remember(show, mask) { mutableIntStateOf(mask) }
-    WindowDialog(show = show, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            items.forEach { (bit, title) ->
-                val toggle = { selected = if (selected and bit != 0) selected and bit.inv() else selected or bit }
-                Row(Modifier.fillMaxWidth().clickable(onClick = toggle).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(state = if (selected and bit != 0) ToggleableState.On else ToggleableState.Off, onClick = toggle)
-                    Text(title, style = MiuixTheme.textStyles.body1, modifier = Modifier.padding(start = 10.dp))
+    AppMochiSheet(show = show, onDismissRequest = onDismiss) {
+        AppMochiSheetHeader(
+            title = title,
+            onClose = onDismiss,
+            onConfirm = { onApply(selected) },
+            confirmLabel = tr("保存", "保存"),
+        )
+        AppMochiSheetContent {
+            AppSheetListCard {
+                items.forEach { (bit, label) ->
+                    MochiSheetListRow(
+                        title = label,
+                        checked = selected and bit != 0,
+                        onClick = { selected = if (selected and bit != 0) selected and bit.inv() else selected or bit },
+                    )
                 }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onDismiss, Modifier.weight(1f)) { Text(tr("取消", "取消")) }
-                GlassDialogButton({ onApply(selected) }, Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("保存", "保存")) }
             }
         }
     }
@@ -9243,13 +9542,13 @@ private fun ShadePresets(
             }
         }
         item { SmallTitle(tr("\u5185\u7f6e\u9884\u8bbe", "\u5185\u7f6e\u9884\u8bbe"), insideMargin = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp)) }
-        item { Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+        item { Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
             presets.forEach { preset ->
                 PresetRow(preset, onUse = { update { preset.applyTo(it) } }, onLongPress = { selectedPreset = preset })
             }
         } }
         item { SmallTitle(tr("\u7528\u6237\u9884\u8bbe", "\u7528\u6237\u9884\u8bbe"), insideMargin = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp)) }
-        item { Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+        item { Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
             if (actions.userPresets.isEmpty()) {
                 Text(tr("\u6682\u65e0\u4fdd\u5b58\u7684\u7528\u6237\u9884\u8bbe", "\u6682\u65e0\u4fdd\u5b58\u7684\u7528\u6237\u9884\u8bbe"), style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(16.dp))
             } else {
@@ -9521,39 +9820,35 @@ private fun builtInShadePresets(settings: HookSettings): List<ShadePreset> {
 @Composable
 internal fun SavePresetDialog(show: Boolean, onDismiss: () -> Unit, titleKey: String = "新建预设", onSave: (String) -> Unit) {
     var name by remember(show) { mutableStateOf("") }
-    WindowDialog(show = show, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(tr(titleKey, titleKey), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            TextField(
-                value = name,
-                onValueChange = { name = it.take(40) },
-                label = tr("预设名", "预设名"),
-                useLabelAsPlaceholder = true,
-                singleLine = true,
-                cornerRadius = 999.dp,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onDismiss, Modifier.weight(1f)) { Text(tr("取消", "取消")) }
-                GlassDialogButton(
-                    onClick = { onSave(name) },
-                    enabled = name.isNotBlank(),
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                ) { Text(tr("确定", "确定")) }
-            }
-        }
+    AppInputSheet(
+        show = show,
+        title = tr(titleKey, titleKey),
+        onDismissRequest = onDismiss,
+        onConfirm = { onSave(name) },
+        confirmEnabled = name.isNotBlank(),
+        confirmLabel = tr("确定", "确定"),
+    ) {
+        MochiFormField(
+            value = name,
+            onValueChange = { name = it.take(40) },
+            label = tr("预设名", "预设名"),
+            useLabelAsPlaceholder = true,
+            singleLine = true,
+        )
     }
 }
 
 @Composable
 internal fun ImportPresetDialog(show: Boolean, onDismiss: () -> Unit, onJson: () -> Unit, onQr: () -> Unit) {
-    WindowDialog(show = show, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(tr("导入预设", "导入预设"), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            GlassDialogButton(onJson, Modifier.fillMaxWidth()) { Text(tr("JSON", "JSON")) }
-            GlassDialogButton(onQr, Modifier.fillMaxWidth()) { Text(tr("二维码", "二维码")) }
-            GlassDialogButton(onDismiss, Modifier.fillMaxWidth()) { Text(tr("取消", "取消")) }
+    AppActionSheet(
+        show = show,
+        title = tr("导入预设", "导入预设"),
+        onDismissRequest = onDismiss,
+        showCloseButton = true,
+    ) {
+        AppSheetListCard {
+            MochiSheetListRow(title = tr("JSON", "JSON"), chevron = true, onClick = onJson)
+            MochiSheetListRow(title = tr("二维码", "二维码"), chevron = true, onClick = onQr)
         }
     }
 }
@@ -9563,28 +9858,23 @@ private fun ModulePresetExportDialog(
     onDismiss: () -> Unit,
     onExport: (ModulePresetExportMode) -> Unit,
 ) {
-    WindowDialog(show = true, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                tr("模块预设导出类型", "导出类型"),
-                style = MiuixTheme.textStyles.title3,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.fillMaxWidth(),
+    AppActionSheet(
+        show = true,
+        title = tr("模块预设导出类型", "导出类型"),
+        onDismissRequest = onDismiss,
+        showCloseButton = true,
+    ) {
+        AppSheetListCard {
+            MochiSheetListRow(
+                title = tr("导出配置和资源", "导出配置和资源"),
+                chevron = true,
+                onClick = { onExport(ModulePresetExportMode.ZIP) },
             )
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(
-                    onClick = { onExport(ModulePresetExportMode.ZIP) },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                ) { Text(tr("导出配置和资源", "导出配置和资源")) }
-                GlassDialogButton(
-                    onClick = { onExport(ModulePresetExportMode.JSON) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text(tr("仅导出配置", "仅导出配置")) }
-            }
-            GlassDialogButton(onDismiss, Modifier.fillMaxWidth()) {
-                Text(tr("取消", "取消"))
-            }
+            MochiSheetListRow(
+                title = tr("仅导出配置", "仅导出配置"),
+                chevron = true,
+                onClick = { onExport(ModulePresetExportMode.JSON) },
+            )
         }
     }
 }
@@ -9626,7 +9916,7 @@ private fun ModulePresetImportPreviewPage(
             item {
                 Card(
                     Modifier.fillMaxWidth(),
-                    cornerRadius = 22.5.dp,
+                    cornerRadius = 26.dp,
                     insideMargin = PaddingValues(16.dp),
                 ) {
                     Text(
@@ -9651,7 +9941,7 @@ private fun ModulePresetImportPreviewPage(
                 item {
                     Card(
                         Modifier.fillMaxWidth(),
-                        cornerRadius = 22.5.dp,
+                        cornerRadius = 26.dp,
                         insideMargin = PaddingValues(16.dp),
                     ) {
                         Text(group.name, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
@@ -9679,7 +9969,7 @@ private fun ModulePresetImportPreviewPage(
                 item {
                     Card(
                         Modifier.fillMaxWidth(),
-                        cornerRadius = 22.5.dp,
+                        cornerRadius = 26.dp,
                         insideMargin = PaddingValues(16.dp),
                     ) {
                         Text(tr("随预设导入的资源", "随预设导入的资源"), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
@@ -9721,10 +10011,13 @@ private fun ModulePresetResetDialog(
             while (secondSeconds > 0) { delay(1_000); secondSeconds-- }
         }
     }
-    WindowDialog(show = true, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(tr("恢复默认配置", "恢复默认配置"), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            Text(if (!firstConfirmed) tr("恢复默认配置确认一", "恢复默认配置将清除模块设置，确定继续吗？") else tr("恢复默认配置确认二", "确认恢复默认配置？此操作不可撤销。"))
+    WindowDialog(
+        show = true,
+        title = tr("恢复默认配置", "恢复默认配置"),
+        summary = if (!firstConfirmed) tr("恢复默认配置确认一", "恢复默认配置将清除模块设置，确定继续吗？") else tr("恢复默认配置确认二", "确认恢复默认配置？此操作不可撤销。"),
+        onDismissRequest = onDismiss,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             GlassDialogButton(
                 onClick = { if (!firstConfirmed) firstConfirmed = true else onConfirm() },
                 modifier = Modifier.fillMaxWidth(),
@@ -9744,13 +10037,18 @@ private fun PresetActionDialog(
     onExport: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    WindowDialog(show = true, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(preset.name, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            GlassDialogButton(onUse, Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("使用", "使用")) }
-            GlassDialogButton(onExport, Modifier.fillMaxWidth()) { Text(tr("导出", "导出")) }
-            if (!preset.builtIn) GlassDialogButton(onDelete, Modifier.fillMaxWidth()) { Text(tr("删除", "删除")) }
-            GlassDialogButton(onDismiss, Modifier.fillMaxWidth()) { Text(tr("取消", "取消")) }
+    AppActionSheet(
+        show = true,
+        title = preset.name,
+        onDismissRequest = onDismiss,
+        showCloseButton = true,
+    ) {
+        AppSheetListCard {
+            MochiSheetListRow(title = tr("使用", "使用"), chevron = true, onClick = onUse)
+            MochiSheetListRow(title = tr("导出", "导出"), chevron = true, onClick = onExport)
+            if (!preset.builtIn) {
+                MochiSheetListRow(title = tr("删除", "删除"), destructive = true, onClick = onDelete)
+            }
         }
     }
 }
@@ -9768,49 +10066,42 @@ internal fun SoftGlassPresetActionDialog(
     onDelete: () -> Unit,
     onRename: (String) -> Unit,
 ) {
-    var editingName by remember(preset.name) { mutableStateOf(false) }
     var name by remember(preset.name) { mutableStateOf(preset.name) }
     fun commitName() {
         val normalized = name.trim().take(40)
-        if (normalized.isNotBlank()) {
+        if (normalized.isNotBlank() && normalized != preset.name) {
             onRename(normalized)
-            editingName = false
         }
     }
-    WindowDialog(show = true, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (editingName) {
-                TextField(
-                    value = name,
-                    onValueChange = { name = it.take(40) },
-                    label = tr("预设名", "预设名"),
-                    useLabelAsPlaceholder = true,
-                    singleLine = true,
-                    cornerRadius = 999.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { commitName() }),
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GlassDialogButton({ editingName = false; name = preset.name }, Modifier.weight(1f)) { Text(tr("取消", "取消")) }
-                    GlassDialogButton(::commitName, Modifier.weight(1f), enabled = name.trim().isNotBlank(), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("保存", "保存")) }
-                }
-            } else {
-                Text(
-                    preset.name,
-                    style = MiuixTheme.textStyles.title3,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clickable(enabled = editableName) { editingName = true },
-                )
+    AppInputSheet(
+        show = true,
+        title = preset.name,
+        onDismissRequest = onDismiss,
+        onConfirm = {
+            if (editableName) commitName()
+            onUse()
+        },
+        confirmEnabled = !editableName || name.trim().isNotBlank(),
+        confirmLabel = tr("使用", "使用"),
+    ) {
+        if (editableName) {
+            MochiFormField(
+                value = name,
+                onValueChange = { name = it.take(40) },
+                label = tr("预设名", "预设名"),
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { commitName() }),
+            )
+        }
+        AppSheetListCard {
+            MochiSheetListRow(title = tr("使用", "使用"), chevron = true, onClick = onUse)
+            MochiSheetListRow(title = tr("保存", "保存"), enabled = canSave, onClick = onSave)
+            MochiSheetListRow(title = tr("另存为", "另存为"), chevron = true, onClick = onSaveAs)
+            MochiSheetListRow(title = tr("导出", "导出"), chevron = true, onClick = onExport)
+            if (!preset.builtIn) {
+                MochiSheetListRow(title = tr("删除", "删除"), destructive = true, onClick = onDelete)
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onSave, Modifier.weight(1f), enabled = canSave) { Text(tr("保存", "保存")) }
-                GlassDialogButton(onSaveAs, Modifier.weight(1f)) { Text(tr("另存为", "另存为")) }
-            }
-            GlassDialogButton(onUse, Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("使用", "使用")) }
-            GlassDialogButton(onExport, Modifier.fillMaxWidth()) { Text(tr("导出", "导出")) }
-            if (!preset.builtIn) GlassDialogButton(onDelete, Modifier.fillMaxWidth()) { Text(tr("删除", "删除")) }
-            GlassDialogButton(onDismiss, Modifier.fillMaxWidth()) { Text(tr("取消", "取消")) }
         }
     }
 }
@@ -9821,14 +10112,15 @@ internal fun NewPresetConfirmationDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    WindowDialog(show = show, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(tr("新建预设确认", "新建预设确认"), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            Text(tr("新建预设确认内容", "当前预设有未保存的修改。继续新建预设将恢复默认参数，是否继续？"), style = MiuixTheme.textStyles.body1)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onDismiss, Modifier.weight(1f)) { Text(tr("取消", "取消")) }
-                GlassDialogButton(onConfirm, Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("继续", "继续")) }
-            }
+    WindowDialog(
+        show = show,
+        title = tr("新建预设确认", "新建预设确认"),
+        summary = tr("新建预设确认内容", "当前预设有未保存的修改。继续新建预设将恢复默认参数，是否继续？"),
+        onDismissRequest = onDismiss,
+    ) {
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            GlassDialogButton(onDismiss, Modifier.weight(1f)) { Text(tr("取消", "取消")) }
+            GlassDialogButton(onConfirm, Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("继续", "继续")) }
         }
     }
 }
@@ -9839,17 +10131,15 @@ internal fun PresetDeleteConfirmationDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    WindowDialog(show = true, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(tr("确认删除预设", "确认删除预设"), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            Text(
-                String.format(Locale.getDefault(), tr("确认删除预设内容", "确定要删除预设“%s”吗？删除后无法恢复。"), name),
-                style = MiuixTheme.textStyles.body1,
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onDismiss, Modifier.weight(1f)) { Text(tr("取消", "取消")) }
-                GlassDialogButton(onConfirm, Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("删除", "删除")) }
-            }
+    WindowDialog(
+        show = true,
+        title = tr("确认删除预设", "确认删除预设"),
+        summary = String.format(Locale.getDefault(), tr("确认删除预设内容", "确定要删除预设“%s”吗？删除后无法恢复。"), name),
+        onDismissRequest = onDismiss,
+    ) {
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            GlassDialogButton(onDismiss, Modifier.weight(1f)) { Text(tr("取消", "取消")) }
+            GlassDialogButton(onConfirm, Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("删除", "删除")) }
         }
     }
 }
@@ -9862,9 +10152,12 @@ internal fun ExportPresetDialog(
     onJson: () -> Unit,
     onQr: () -> Unit,
 ) {
-    WindowDialog(show = show, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(String.format(Locale.getDefault(), tr("export_preset_named", "导出 %s"), preset.name), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
+    WindowDialog(
+        show = show,
+        title = String.format(Locale.getDefault(), tr("export_preset_named", "导出 %s"), preset.name),
+        onDismissRequest = onDismiss,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             GlassDialogButton(onJson, Modifier.fillMaxWidth()) { Text(tr("JSON", "JSON")) }
             GlassDialogButton(onQr, Modifier.fillMaxWidth()) { Text(tr("二维码", "二维码")) }
             GlassDialogButton(onDismiss, Modifier.fillMaxWidth()) { Text(tr("取消", "取消")) }
@@ -9875,13 +10168,21 @@ internal fun ExportPresetDialog(
 @Composable
 internal fun QrShareDialog(request: QrShareRequest, onDismiss: () -> Unit, onSave: () -> Unit) {
     val bitmap = remember(request.payload) { createPresetQrCode(request.payload) }
-    WindowDialog(show = true, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(request.name, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            Image(bitmap = bitmap.asImageBitmap(), contentDescription = tr("预设二维码", "预设二维码"), modifier = Modifier.size(240.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onDismiss, Modifier.weight(1f)) { Text(tr("取消", "取消")) }
-                GlassDialogButton(onSave, Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("保存", "保存")) }
+    AppMochiSheet(show = true, onDismissRequest = onDismiss) {
+        AppMochiSheetHeader(
+            title = request.name,
+            onClose = onDismiss,
+            onConfirm = onSave,
+            confirmLabel = tr("保存", "保存"),
+        )
+        AppMochiSheetContent(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Box(
+                Modifier.align(Alignment.CenterHorizontally)
+                    .clip(SmoothRoundedCornerShape(24.dp, smoothing = 0.6f))
+                    .background(ComposeColor.White)
+                    .padding(16.dp),
+            ) {
+                Image(bitmap = bitmap.asImageBitmap(), contentDescription = tr("预设二维码", "预设二维码"), modifier = Modifier.size(240.dp))
             }
         }
     }
@@ -9952,7 +10253,7 @@ private fun Island(
 ) { p, scroll ->
     AppList(p, scroll, 28) {
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SharedViewArrowPreference(
                     title = tr("iosNotificationCenter", "iOS 风格通知中心"),
                     onClick = { openPage(PageId.IOS_NOTIFICATION_CENTER) },
@@ -10120,8 +10421,6 @@ private fun IslandCollapsedPage(back: () -> Unit) = AppPage(
     var smoothingSettings by remember { mutableStateOf(smoothingStore.settings) }
     val spacingStore = remember(context) { IslandSpacingSettingsStore(context) }
     var spacingSettings by remember { mutableStateOf(spacingStore.settings) }
-    val multiSmallIslandStore = remember(context) { MultiSmallIslandSettings.Store(context) }
-    var multiSmallIslandEnabled by remember { mutableStateOf(multiSmallIslandStore.enabled) }
     val appearanceStore = remember(context) { DynamicIslandAppearanceSettingsStore(context) }
     var appearanceSettings by remember { mutableStateOf(appearanceStore.settings) }
     fun updateWidth(transform: (IslandWidthSettings) -> IslandWidthSettings) {
@@ -10147,24 +10446,10 @@ private fun IslandCollapsedPage(back: () -> Unit) = AppPage(
         smoothingSettings = smoothingStore.settings
         service?.let(spacingStore::syncRemote)
         spacingSettings = spacingStore.settings
-        service?.let(multiSmallIslandStore::syncRemote)
-        multiSmallIslandEnabled = multiSmallIslandStore.enabled
         service?.let(appearanceStore::syncRemote)
         appearanceSettings = appearanceStore.settings
     }
     AppList(p, scroll, 28) {
-        item {
-            Group(tr("islandMultiSmallGroup", "多小岛")) {
-                SwitchPreference(
-                    title = tr("islandMultiSmallEnabled", "允许显示两个小岛"),
-                    checked = multiSmallIslandEnabled,
-                    onCheckedChange = { enabled ->
-                        multiSmallIslandStore.update(service, enabled)
-                        multiSmallIslandEnabled = multiSmallIslandStore.enabled
-                    },
-                )
-            }
-        }
         item {
             Group(tr("islandCollapsedSmoothingGroup", "背景平滑")) {
                 SwitchPreference(
@@ -10459,7 +10744,7 @@ private fun NotificationRestrictions(back: () -> Unit) = AppPage(
     val (s, update) = rememberNotificationIslandSettings()
     AppList(p, scroll) {
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SwitchPreference(
                     title = tr("hide_notification_mini_window_bar", "隐藏通知底部的小窗下拉提示线"),
                     checked = s.hideNotificationMiniWindowBar,
@@ -10514,7 +10799,7 @@ private fun NotificationMediaCard(back: () -> Unit) = AppPage(
     val (s, update) = rememberNotificationIslandSettings()
     AppList(p, scroll) {
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SwitchPreference(
                     title = tr("removeDynamicIslandMediaMiniBarWhitelistLimit", "去除媒体控件下拉条白名单限制"),
                     checked = s.removeDynamicIslandMediaMiniBarWhitelistLimit,
@@ -10546,7 +10831,7 @@ private fun Status(
 ) = AppPage(tr("\u72b6\u6001\u680f\u4e0e\u63a7\u5236\u4e2d\u5fc3", "\u72b6\u6001\u680f\u4e0e\u63a7\u5236\u4e2d\u5fc3"), back, restartScopes = setOf(ScopeApplication.SYSTEM_UI)) { p, scroll ->
     AppList(p, scroll, 28) {
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SharedViewArrowPreference(
                     title = tr("statusBarSectionTitle", "状态栏"),
                     onClick = { open(PageId.STATUS_BAR_SECTION) },
@@ -10558,6 +10843,93 @@ private fun Status(
             }
         }
     }
+}
+
+@Composable
+private fun StatusBarClockLayoutSheet(
+    clock: StatusBarClockSettings.Options,
+    initial: StatusBarClockLayoutSettings.Options,
+    onDismiss: () -> Unit,
+    onSave: (StatusBarClockLayoutSettings.Options) -> Unit,
+) {
+    var draft by remember(initial) { mutableStateOf(initial) }
+    AppMochiSheet(show = true, onDismissRequest = onDismiss, initiallyExpanded = true) {
+        AppMochiSheetHeader(
+            title = tr("statusBarClockLayout", "双排时钟调整"),
+            onClose = onDismiss,
+            onConfirm = { onSave(draft) },
+            confirmLabel = tr("保存", "保存"),
+        )
+        AppMochiSheetContent {
+            val context = LocalContext.current
+            val preview by produceState("", clock, draft.power) {
+                while (true) {
+                    val first = StatusBarClockSettings.preview(clock.first).orEmpty()
+                    val second = if (draft.power) {
+                        val watts = withContext(Dispatchers.IO) { StatusBarClockPower.read(context) }
+                        StatusBarClockPower.display(watts, ::tr)
+                    } else StatusBarClockSettings.preview(clock.second).orEmpty()
+                    value = "$first\n$second"
+                    delay(1000L)
+                }
+            }
+            val color = MiuixTheme.colorScheme.onSurface.toArgb()
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                AndroidView(
+                    modifier = Modifier.height(56.dp),
+                    factory = { android.widget.TextView(it).apply {
+                        textSize = 26f
+                        includeFontPadding = false
+                        maxLines = 2
+                    } },
+                    update = { view ->
+                        view.setTextColor(color)
+                        renderStatusClockRows(view, preview, draft)
+                    },
+                )
+            }
+            AppSheetListCard {
+                ClockLayoutSlider(tr("statusBarClockFirstSize", "第一行大小"), draft.firstSize) {
+                    draft = draft.copy(firstSize = it)
+                }
+                ClockLayoutSlider(tr("statusBarClockSecondSize", "第二行大小"), draft.secondSize) {
+                    draft = draft.copy(secondSize = it)
+                }
+                ClockLayoutSlider(tr("statusBarClockLineGap", "行间距"), draft.lineGap) {
+                    draft = draft.copy(lineGap = it)
+                }
+            }
+            AppSheetListCard {
+                MochiSheetChoice(
+                    title = tr("statusBarClockAlignment", "对齐方式"),
+                    items = listOf(tr("居中对齐", "居中对齐"), tr("左对齐", "左对齐"), tr("右对齐", "右对齐")),
+                    selectedIndex = draft.alignment,
+                    onSelect = { draft = draft.copy(alignment = it) },
+                )
+                SwitchPreference(
+                    title = tr("statusBarClockPower", "第二行显示功耗"),
+                    summary = tr("statusBarClockPowerHint", "根据电池电流和电压估算，+ 表示电池净充电功率。"),
+                    checked = draft.power,
+                    onCheckedChange = { draft = draft.copy(power = it) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClockLayoutSlider(title: String, percent: Int, change: (Int) -> Unit) {
+    EditableSliderPreference(
+        title = title,
+        value = percent.toFloat(),
+        valueText = tr("navMaterialPercent", "%d%%").format(percent),
+        valueRange = -100f..100f,
+        steps = 199,
+        defaultValue = 0f,
+        centerValue = 0f,
+        onValueChange = { change(it.roundToInt()) },
+        onValueChangeFinished = {},
+    )
 }
 
 @Composable
@@ -10590,6 +10962,13 @@ private fun StatusSectionPage(
     var adjustmentSettings by remember { mutableStateOf(adjustmentStore.settings) }
     val secondsStore = remember(context) { StatusBarSecondsSettingsStore(context) }
     var secondsSettings by remember { mutableStateOf(secondsStore.settings) }
+    var clockOptions by remember(context) { mutableStateOf(StatusBarClockSettings.read(context)) }
+    var showStatusClockDialog by remember { mutableStateOf(false) }
+    var clockLayout by remember(context) { mutableStateOf(StatusBarClockLayoutSettings.read(context)) }
+    var showClockLayout by remember { mutableStateOf(false) }
+    fun updateClock(transform: (StatusBarClockSettings.Options) -> StatusBarClockSettings.Options) {
+        clockOptions = StatusBarClockSettings.update(context, service, transform)
+    }
     var showControlCenterClockFormatDialog by remember { mutableStateOf(false) }
     var showDualSimLabelDialog by remember { mutableStateOf(false) }
     fun updateControlCenterClock(transform: (ControlCenterClockSettings) -> ControlCenterClockSettings) {
@@ -10631,13 +11010,43 @@ private fun StatusSectionPage(
         adjustmentSettings = adjustmentStore.settings
         service?.let(secondsStore::syncRemote)
         secondsSettings = secondsStore.settings
+        service?.let { StatusBarClockSettings.syncRemote(context, it) }
+        clockOptions = StatusBarClockSettings.read(context)
+        service?.let { StatusBarClockLayoutSettings.syncRemote(context, it) }
+        clockLayout = StatusBarClockLayoutSettings.read(context)
     }
     AppList(p, scroll, 28) {
-        if (section == PageId.STATUS_BAR_SECTION) item { Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+        if (section == PageId.STATUS_BAR_SECTION) item { Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
             StatusBarIconImportPreference()
         } }
         if (section == PageId.STATUS_BAR_SECTION) item {
             Group(tr("\u72b6\u6001\u680f\u663e\u793a", "\u72b6\u6001\u680f\u663e\u793a")) {
+                SwitchPreference(
+                    title = tr("statusBarClockCustom", "自定义状态栏时钟"),
+                    summary = tr("statusBarClockCustomHint", "开启后由时钟格式控制显秒，关闭后恢复原有显秒设置。"),
+                    checked = clockOptions.enabled,
+                    onCheckedChange = { enabled -> updateClock { it.copy(enabled = enabled) } },
+                )
+                AnimatedVisibility(visible = clockOptions.enabled) {
+                    Column {
+                        SwitchPreference(
+                            title = tr("statusBarClockTwoLines", "双排时钟"),
+                            checked = clockOptions.twoLines,
+                            onCheckedChange = { enabled -> updateClock { it.copy(twoLines = enabled) } },
+                        )
+                        SharedViewArrowPreference(
+                            title = tr("statusBarClockFormat", "状态栏时钟格式"),
+                            summary = if (clockOptions.twoLines && clockLayout.power) clockOptions.first else clockOptions.pattern,
+                            onClick = { showStatusClockDialog = true },
+                        )
+                        AnimatedVisibility(visible = clockOptions.twoLines) {
+                            SharedViewArrowPreference(
+                                title = tr("statusBarClockLayout", "双排时钟调整"),
+                                onClick = { showClockLayout = true },
+                            )
+                        }
+                    }
+                }
                 // UI order differs from the persisted mode values; keep existing presets compatible.
                 val secondsModes = listOf(STATUS_BAR_SECONDS_MODE_HIDDEN, STATUS_BAR_SECONDS_MODE_LONG_PRESS, STATUS_BAR_SECONDS_MODE_ALWAYS)
                 OverlayDropdownPreference(
@@ -10648,10 +11057,11 @@ private fun StatusSectionPage(
                         tr("statusBarSecondsAlways", "始终显示"),
                     ),
                     selectedIndex = secondsModes.indexOf(secondsSettings.mode).coerceAtLeast(0),
+                    enabled = !clockOptions.enabled,
                     onSelectedIndexChange = { index -> updateSeconds { it.copy(mode = secondsModes[index]) } },
                 )
                 AnimatedVisibility(
-                    visible = secondsSettings.mode == STATUS_BAR_SECONDS_MODE_LONG_PRESS,
+                    visible = !clockOptions.enabled && secondsSettings.mode == STATUS_BAR_SECONDS_MODE_LONG_PRESS,
                     enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
                     exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
                 ) {
@@ -10945,6 +11355,66 @@ private fun StatusSectionPage(
             }
         }
     }
+    if (showClockLayout && clockOptions.enabled && clockOptions.twoLines) {
+        StatusBarClockLayoutSheet(
+            clock = clockOptions,
+            initial = clockLayout,
+            onDismiss = { showClockLayout = false },
+            onSave = { draft ->
+                clockLayout = StatusBarClockLayoutSettings.save(context, service, draft)
+                showClockLayout = false
+            },
+        )
+    }
+    if (showStatusClockDialog && clockOptions.enabled) {
+        var first by remember(clockOptions.first) { mutableStateOf(clockOptions.first) }
+        var second by remember(clockOptions.second) { mutableStateOf(clockOptions.second) }
+        val firstPreview = StatusBarClockSettings.preview(first.trim())
+        val editSecond = clockOptions.twoLines && !clockLayout.power
+        val secondPreview = if (editSecond) StatusBarClockSettings.preview(second.trim()) else null
+        val valid = firstPreview != null && (!editSecond || secondPreview != null)
+        AppInputSheet(
+            show = true,
+            title = tr("statusBarClockFormat", "状态栏时钟格式"),
+            summary = tr("statusBarClockFormatHint", "时间示例 HH:mm、HHmmss，日期示例 MM-dd、M月d日 E。用单引号包住英文字母原文。"),
+            onDismissRequest = { showStatusClockDialog = false },
+            onConfirm = {
+                updateClock { it.copy(first = first.trim(), second = if (editSecond) second.trim() else it.second) }
+                showStatusClockDialog = false
+            },
+            confirmEnabled = valid,
+            confirmLabel = tr("保存", "保存"),
+        ) {
+            MochiFormField(
+                value = first,
+                onValueChange = { first = it },
+                label = tr("statusBarClockFirst", "第一行格式"),
+                singleLine = true,
+            )
+            if (editSecond) {
+                MochiFormField(
+                    value = second,
+                    onValueChange = { second = it },
+                    label = tr("statusBarClockSecond", "第二行格式"),
+                    singleLine = true,
+                )
+            }
+            if (valid) {
+                Text(
+                    listOfNotNull(firstPreview, secondPreview).joinToString("\n"),
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center,
+                    style = MiuixTheme.textStyles.title3,
+                )
+            } else {
+                Text(
+                    tr("statusBarClockInvalid", "每行请输入有效的日期或时间格式，最多 128 个字符。"),
+                    color = ComposeColor(0xFFE05353),
+                    style = MiuixTheme.textStyles.body2,
+                )
+            }
+        }
+    }
     if (showControlCenterClockFormatDialog && controlCenterTopContentSettings.mode == CONTROL_CENTER_TOP_CONTENT_CLOCK) {
         val invalidFormatText = tr("controlCenterClockInvalidFormat", "请输入有效的时间格式，例如 HH:mm:ss")
         DeviceProfileFieldDialog(
@@ -10993,40 +11463,25 @@ private fun ControlCenterDualSimLabelDialog(
 ) {
     var sim1 by remember(sim1Current) { mutableStateOf(sim1Current) }
     var sim2 by remember(sim2Current) { mutableStateOf(sim2Current) }
-    WindowDialog(show = true, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                tr("controlCenterSignalDualSimLabel", "双卡文本自定义"),
-                style = MiuixTheme.textStyles.title3,
-                fontWeight = FontWeight.Bold,
-            )
-            TextField(
-                value = sim1,
-                onValueChange = { sim1 = limitControlCenterSimBadgeLabel(it) },
-                label = tr("controlCenterSignalSim1Label", "卡 1 文本（留空显示 1）"),
-                useLabelAsPlaceholder = true,
-                singleLine = true,
-                cornerRadius = 999.dp,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            TextField(
-                value = sim2,
-                onValueChange = { sim2 = limitControlCenterSimBadgeLabel(it) },
-                label = tr("controlCenterSignalSim2Label", "卡 2 文本（留空显示 2）"),
-                useLabelAsPlaceholder = true,
-                singleLine = true,
-                cornerRadius = 999.dp,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onDismiss, Modifier.weight(1f)) { Text(tr("取消", "取消")) }
-                GlassDialogButton(
-                    onClick = { onSave(sim1.trim(), sim2.trim()) },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                ) { Text(tr("保存", "保存")) }
-            }
-        }
+    AppInputSheet(
+        show = true,
+        title = tr("controlCenterSignalDualSimLabel", "双卡文本自定义"),
+        onDismissRequest = onDismiss,
+        onConfirm = { onSave(sim1.trim(), sim2.trim()) },
+        confirmLabel = tr("保存", "保存"),
+    ) {
+        MochiFormField(
+            value = sim1,
+            onValueChange = { sim1 = limitControlCenterSimBadgeLabel(it) },
+            label = tr("controlCenterSignalSim1Label", "卡 1 文本（留空显示 1）"),
+            singleLine = true,
+        )
+        MochiFormField(
+            value = sim2,
+            onValueChange = { sim2 = limitControlCenterSimBadgeLabel(it) },
+            label = tr("controlCenterSignalSim2Label", "卡 2 文本（留空显示 2）"),
+            singleLine = true,
+        )
     }
 }
 
@@ -11059,7 +11514,7 @@ private fun ControlCenterTopButtonsPage(back: () -> Unit) {
     AppPage(tr("控制中心顶部按钮", "控制中心顶部按钮"), back, restartScopes = setOf(ScopeApplication.SYSTEM_UI)) { p, scroll ->
         AppList(p, scroll) {
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     SwitchPreference(
                         title = tr("控制中心添加顶部控制按钮", "控制中心添加顶部控制按钮"),
                         checked = state.enabled,
@@ -11183,7 +11638,21 @@ private fun StatusSignalCustomization(
     update: ((HookSettings) -> HookSettings) -> Unit,
     open: (PageId) -> Unit,
     back: () -> Unit,
-) = AppPage(tr("\u72b6\u6001\u680f\u4fe1\u53f7\u81ea\u5b9a\u4e49", "\u72b6\u6001\u680f\u4fe1\u53f7\u81ea\u5b9a\u4e49"), back, restartScopes = setOf(ScopeApplication.SYSTEM_UI)) { p, scroll ->
+) = AppPage(
+    tr("\u72b6\u6001\u680f\u4fe1\u53f7\u81ea\u5b9a\u4e49", "\u72b6\u6001\u680f\u4fe1\u53f7\u81ea\u5b9a\u4e49"),
+    back,
+    restartScopes = setOf(ScopeApplication.SYSTEM_UI, ScopeApplication.SETTINGS),
+) { p, scroll ->
+    val context = LocalContext.current
+    val service by HookApplication.service.collectAsStateWithLifecycle()
+    val os4100Store = remember(context) { Os4100PortSettingsStore(context) }
+    var os4100 by remember { mutableStateOf(os4100Store.settings) }
+    LaunchedEffect(service) {
+        service?.let(os4100Store::syncRemote)
+        os4100 = os4100Store.settings
+    }
+    val useHyperChangerStacked = s.stackedMobileSignalEnabled &&
+        os4100.stackedSignalImpl == STACKED_SIGNAL_IMPL_HYPERCHANGER
     var showCustomTextDialog by remember { mutableStateOf(false) }
     var customTextDraft by remember { mutableStateOf(s.mobileNetworkTypeCustomText) }
 
@@ -11191,24 +11660,40 @@ private fun StatusSignalCustomization(
         item {
             Group(tr("\u79fb\u52a8\u7f51\u7edc\u7c7b\u578b", "\u79fb\u52a8\u7f51\u7edc\u7c7b\u578b")) {
                 SwitchPreference(
-                    title = tr("\u53cc\u6392\u4fe1\u53f7", "\u53cc\u6392\u4fe1\u53f7"),
-                    summary = tr("\u5c06\u53cc\u5361\u4fe1\u53f7\u5408\u5e76\u4e3a\u4e0a\u4e0b\u53cc\u6392\u663e\u793a", "\u5c06\u53cc\u5361\u4fe1\u53f7\u5408\u5e76\u4e3a\u4e0a\u4e0b\u53cc\u6392\u663e\u793a"),
+                    title = tr("堆叠信号", "堆叠信号"),
+                    summary = tr("将双卡信号塔合并为上下堆叠样式显示", "将双卡信号塔合并为上下堆叠样式显示"),
                     checked = s.stackedMobileSignalEnabled,
                     onCheckedChange = { enabled -> update { it.copy(stackedMobileSignalEnabled = enabled) } },
                 )
                 AnimatedVisibility(visible = s.stackedMobileSignalEnabled) {
-                    SharedViewArrowPreference(
-                        title = tr("双排信号参数调整", "双排信号参数调整"),
-                        onClick = { open(PageId.STATUS_SIGNAL_TUNING) },
-                    )
+                    Column {
+                        OverlayDropdownPreference(
+                            title = tr("堆叠信号实现方式", "实现方式"),
+                            items = listOf(
+                                tr("系统实现", "系统实现"),
+                                tr("HyperChanger 自有实现", "HyperChanger 自有实现"),
+                            ),
+                            selectedIndex = os4100.stackedSignalImpl.coerceIn(0, 1),
+                            onSelectedIndexChange = { value ->
+                                os4100Store.update(service) { it.copy(stackedSignalImpl = value) }
+                                os4100 = os4100Store.settings
+                            },
+                        )
+                        AnimatedVisibility(visible = useHyperChangerStacked) {
+                            SharedViewArrowPreference(
+                                title = tr("堆叠信号参数调整", "堆叠信号参数调整"),
+                                onClick = { open(PageId.STATUS_SIGNAL_TUNING) },
+                            )
+                        }
+                    }
                 }
 OverlayDropdownPreference(
                     title = tr("\u9690\u85cf\u7cfb\u7edf\u9ed8\u8ba4\u4fe1\u53f7\u56fe\u6807", "\u9690\u85cf\u7cfb\u7edf\u9ed8\u8ba4\u4fe1\u53f7\u56fe\u6807"),
                     items = listOf(tr("\u4e0d\u9690\u85cf", "\u4e0d\u9690\u85cf"), tr("\u9690\u85cf\u975e\u4e0a\u7f51\u5361", "\u9690\u85cf\u975e\u4e0a\u7f51\u5361"), tr("\u5168\u90e8\u9690\u85cf", "\u5168\u90e8\u9690\u85cf")),
-                    // Dual-row rendering always suppresses the original signal icons.
+                    // HyperChanger's custom stacked rendering suppresses original signal icons.
                     // Keep the saved selection untouched so it is restored when disabled.
-                    selectedIndex = if (s.stackedMobileSignalEnabled) 2 else s.mobileSignalHideMode.coerceIn(0, 2),
-                    enabled = !s.stackedMobileSignalEnabled,
+                    selectedIndex = if (useHyperChangerStacked) 2 else s.mobileSignalHideMode.coerceIn(0, 2),
+                    enabled = !useHyperChangerStacked,
                     onSelectedIndexChange = { value -> update { it.copy(mobileSignalHideMode = value) } },
                 )
 OverlayDropdownPreference(
@@ -11280,39 +11765,23 @@ OverlayDropdownPreference(
 
     }
 
-    WindowDialog(
+    AppInputSheet(
         show = showCustomTextDialog,
+        title = tr("\u81ea\u5b9a\u4e49\u72ec\u7acb\u79fb\u52a8\u7f51\u7edc\u7c7b\u578b\u663e\u793a\u6587\u672c", "\u81ea\u5b9a\u4e49\u72ec\u7acb\u79fb\u52a8\u7f51\u7edc\u7c7b\u578b\u663e\u793a\u6587\u672c"),
         onDismissRequest = { showCustomTextDialog = false },
+        onConfirm = {
+            update { it.copy(mobileNetworkTypeCustomText = customTextDraft.trim()) }
+            showCustomTextDialog = false
+        },
+        confirmLabel = tr("\u4fdd\u5b58", "\u4fdd\u5b58"),
     ) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                tr("\u81ea\u5b9a\u4e49\u72ec\u7acb\u79fb\u52a8\u7f51\u7edc\u7c7b\u578b\u663e\u793a\u6587\u672c", "\u81ea\u5b9a\u4e49\u72ec\u7acb\u79fb\u52a8\u7f51\u7edc\u7c7b\u578b\u663e\u793a\u6587\u672c"),
-                style = MiuixTheme.textStyles.title3,
-                fontWeight = FontWeight.Bold,
-            )
-            TextField(
-                value = customTextDraft,
-                onValueChange = { customTextDraft = it.take(128) },
-                label = tr("\u663e\u793a\u6587\u672c", "\u663e\u793a\u6587\u672c"),
-                useLabelAsPlaceholder = true,
-                singleLine = true,
-                cornerRadius = 999.dp,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onClick = { showCustomTextDialog = false }, modifier = Modifier.weight(1f)) {
-                    Text(tr("\u53d6\u6d88", "\u53d6\u6d88"))
-                }
-                GlassDialogButton(
-                    onClick = {
-                        update { it.copy(mobileNetworkTypeCustomText = customTextDraft.trim()) }
-                        showCustomTextDialog = false
-                    },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                ) { Text(tr("\u4fdd\u5b58", "\u4fdd\u5b58")) }
-            }
-        }
+        MochiFormField(
+            value = customTextDraft,
+            onValueChange = { customTextDraft = it.take(128) },
+            label = tr("\u663e\u793a\u6587\u672c", "\u663e\u793a\u6587\u672c"),
+            useLabelAsPlaceholder = true,
+            singleLine = true,
+        )
     }
 }
 
@@ -11322,7 +11791,7 @@ private fun StatusStackedSignalTuning(
     update: ((HookSettings) -> HookSettings) -> Unit,
     back: () -> Unit,
 ) = AppPage(
-    tr("双排信号参数调整", "双排信号参数调整"),
+    tr("堆叠信号参数调整", "堆叠信号参数调整"),
     back,
     restartScopes = setOf(ScopeApplication.SYSTEM_UI),
 ) { p, scroll ->
@@ -11340,7 +11809,7 @@ private fun StatusStackedSignalTuning(
     }
     AppList(p, scroll, 28) {
         item {
-            Group(tr("双排信号参数调整", "双排信号参数调整")) {
+            Group(tr("堆叠信号参数调整", "堆叠信号参数调整")) {
                 StatusSignalTuningSlider(
                     title = tr("缩放", "缩放"),
                     value = s.stackedMobileSignalScale,
@@ -11480,7 +11949,7 @@ private fun StatusAdjustment(
     }
     AppList(p, scroll, 28) {
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SharedViewArrowPreference(
                     title = tr("status_bar_left_icons_title", "状态栏图标左移"),
                     summary = if (leftIconsSettings.enabled) {
@@ -11493,7 +11962,7 @@ private fun StatusAdjustment(
                 )
             }
         }
-        item { Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+        item { Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
             Dim(tr("时钟大小", "时钟大小"), s.clockEnabled, { v -> update { it.copy(clockEnabled = v) } }, s.clockSize, 10f..24f, defaultValue = 14.8f) { v -> update { it.copy(clockSize = v) } }
             RelativePercentSlide(
                 tr("状态栏图标大小", "状态栏图标大小"),
@@ -11550,7 +12019,7 @@ private fun Control(back: () -> Unit) {
     AppPage(tr("控制中心", "控制中心"), back, restartScopes = setOf(ScopeApplication.SYSTEM_UI)) { p, scroll ->
         AppList(p, scroll, 28) {
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     SwitchPreference(
                         title = tr("自定义控制中心圆角", "自定义控制中心圆角"),
                         checked = settings.enabled,
@@ -11559,7 +12028,7 @@ private fun Control(back: () -> Unit) {
                 }
             }
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     ParameterIntSlide(
                         tr("cc_tile_corner_smoothing", "磁贴圆角平滑度"),
                         smoothing,
@@ -11708,7 +12177,7 @@ private fun Lock(
 ) { p, scroll ->
     AppList(p, scroll, 28) {
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SharedViewArrowPreference(
                     title = tr("lockAppearanceSectionTitle", "壁纸与外观"),
                     onClick = { open(PageId.LOCK_APPEARANCE) },
@@ -11779,6 +12248,8 @@ private fun LockSectionPage(
     val clockHorizontalStore = remember(context) { LockscreenClockHorizontalSettingsStore(context) }
     val clockHorizontalService by HookApplication.service.collectAsStateWithLifecycle()
     var clockHorizontalEnabled by remember { mutableStateOf(clockHorizontalStore.enabled) }
+    val videoDepthStore = remember(context) { VideoDepthSettingsStore(context) }
+    var videoDepthEnabled by remember(videoDepthStore) { mutableStateOf(videoDepthStore.enabled) }
     val lockscreenNotificationOffsetStore = remember(context) {
         LockscreenNotificationBottomOffsetSettingsStore(context)
     }
@@ -11791,11 +12262,41 @@ private fun LockSectionPage(
     var lockscreenBottomSettings by remember {
         mutableStateOf(lockscreenBottomStore.settings)
     }
+    val curtainUnlockStore = remember(context) {
+        LockscreenCurtainUnlockSettingsStore(context)
+    }
+    var curtainUnlockSettings by remember {
+        mutableStateOf(curtainUnlockStore.settings)
+    }
     val clockCustomStore = remember(context) {
         LockscreenClockCustomSettingsStore(context)
     }
+    val clockTiltStore = remember(context) {
+        LockscreenClockTiltSettingsStore(context)
+    }
+    var clockTiltSettings by remember {
+        mutableStateOf(clockTiltStore.settings)
+    }
+    val clockGlassRefractionStore = remember(context) {
+        LockscreenClockGlassRefractionSettingsStore(context)
+    }
+    var clockGlassRefractionSettings by remember {
+        mutableStateOf(clockGlassRefractionStore.settings)
+    }
     val clockFontLibrary = remember(context) {
         LockscreenClockFontLibrary(context)
+    }
+    val dynWpStore = remember(context) {
+        DynamicWallpaperPortSettingsStore(context)
+    }
+    val dynWpLibrary = remember(context) {
+        DynamicWallpaperLibrary(context)
+    }
+    var dynWpSettings by remember {
+        mutableStateOf(dynWpStore.settings)
+    }
+    var dynWpTotalCount by remember {
+        mutableIntStateOf(dynWpLibrary.listPacks().sumOf { it.entries.size })
     }
     var clockCustomSettings by remember {
         mutableStateOf(clockCustomStore.settings)
@@ -11823,13 +12324,24 @@ private fun LockSectionPage(
         clockHorizontalService?.let {
             clockHorizontalStore.syncRemote(it)
             clockHorizontalEnabled = clockHorizontalStore.enabled
+            videoDepthStore.syncRemote(it)
+            videoDepthEnabled = videoDepthStore.enabled
             lockscreenNotificationOffsetStore.syncRemote(it)
             lockscreenNotificationOffsetSettings = lockscreenNotificationOffsetStore.settings
             lockscreenBottomStore.syncRemote(it)
             lockscreenBottomSettings = lockscreenBottomStore.settings
+            curtainUnlockStore.syncRemote(it)
+            curtainUnlockSettings = curtainUnlockStore.settings
             clockCustomStore.syncRemote(it)
             clockCustomSettings = clockCustomStore.settings
+            clockTiltStore.syncRemote(it)
+            clockTiltSettings = clockTiltStore.settings
+            clockGlassRefractionStore.syncRemote(it)
+            clockGlassRefractionSettings = clockGlassRefractionStore.settings
             clockFontCount = clockFontLibrary.list().size
+            dynWpStore.syncRemote(it)
+            dynWpSettings = dynWpStore.settings
+            dynWpTotalCount = dynWpLibrary.listPacks().sumOf { p -> p.entries.size }
             lockscreenWidgetExtStore.syncRemote(it)
             lockscreenWidgetExtSettings = lockscreenWidgetExtStore.settings
             forceDepthStore.syncRemote(it)
@@ -11860,6 +12372,49 @@ private fun LockSectionPage(
     var showLockscreenTemplateLimitDialog by remember { mutableStateOf(false) }
     AppList(p, scroll, 28) {
         if (section == PageId.LOCK_APPEARANCE) item {
+            Group(tr("dyn_wp_section_title", "动态壁纸")) {
+                SharedViewArrowPreference(
+                    title = tr("dyn_wp_library_title", "动态壁纸库"),
+                    summary = if (dynWpSettings.enabled) {
+                        tr("dyn_wp_entry_summary_on_v2", "已启用 · 共 %d 款壁纸（支持云端下载与本地导入）").format(dynWpTotalCount)
+                    } else {
+                        tr("dyn_wp_entry_summary_off_v2", "支持云端下载 Xiaomi 18 Pro Max 等动态壁纸及本地导入")
+                    },
+                    onClick = { open(PageId.DYNAMIC_WALLPAPER_LIBRARY) },
+                )
+            }
+        }
+        if (section == PageId.LOCK_APPEARANCE) item {
+            Group(tr("lockscreenCurtainUnlockGroup", "解锁过渡")) {
+                SwitchPreference(
+                    title = tr("lockscreenCurtainUnlockTitle", "锁屏上滑退场动效"),
+                    summary = tr(
+                        "lockscreenCurtainUnlockSummary",
+                        "重构锁屏上滑退场物理手势，以圆角过渡层承接锁屏元素并平滑衔接到桌面或应用",
+                    ),
+                    checked = curtainUnlockSettings.enabled,
+                    onCheckedChange = { enabled ->
+                        curtainUnlockStore.update(clockHorizontalService) { it.copy(enabled = enabled) }
+                        curtainUnlockSettings = curtainUnlockStore.settings
+                    },
+                )
+                AnimatedVisibility(
+                    visible = curtainUnlockSettings.enabled,
+                    enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
+                    exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
+                ) {
+                    SharedViewArrowPreference(
+                        title = tr("lockscreenCurtainUnlockCustomize", "调节退场动效与过渡层"),
+                        summary = tr(
+                            "lockscreenCurtainUnlockCustomizeSummary",
+                            "微调手势阻尼、物理曲线、过渡层材质与底层显影节奏",
+                        ),
+                        onClick = { open(PageId.LOCKSCREEN_CURTAIN_UNLOCK) },
+                    )
+                }
+            }
+        }
+        if (section == PageId.LOCK_APPEARANCE) item {
             Group(tr("\u666f\u6df1", "\u666f\u6df1")) {
                 SwitchPreference(title = tr("\u53bb\u9664\u666f\u6df1\u9650\u5236", "\u53bb\u9664\u666f\u6df1\u9650\u5236"), checked = s.removeDepthImageLimit, onCheckedChange = { v -> update { it.copy(removeDepthImageLimit = v) } })
                 SwitchPreference(
@@ -11869,6 +12424,15 @@ private fun LockSectionPage(
                     onCheckedChange = { value ->
                         forceDepthStore.update(clockHorizontalService, value)
                         forceDepthEnabled = forceDepthStore.enabled
+                    },
+                )
+                SwitchPreference(
+                    title = tr("video_depth_limit_title", "去除视频壁纸景深计算限制"),
+                    summary = tr("video_depth_limit_summary", "允许为预装视频、横屏视频和超过 6 秒的视频尝试计算景深。效果取决于设备和视频内容。"),
+                    checked = videoDepthEnabled,
+                    onCheckedChange = { enabled ->
+                        videoDepthStore.update(clockHorizontalService, enabled)
+                        videoDepthEnabled = enabled
                     },
                 )
             }
@@ -11978,13 +12542,44 @@ private fun LockSectionPage(
                 )
                 SwitchPreference(
                     title = tr("lockscreen_clock_avoidance", "时钟避让"),
-                    summary = tr("lockscreen_clock_avoidance_summary", "使锁屏大时钟数字贴合壁纸主体轮廓自适应拉伸，开启时自动处理景深冲突；也可在锁屏时钟编辑的字体页直接开关"),
+                    summary = tr(
+                        "lockscreen_clock_avoidance_summary",
+                        "开启后启用时钟避让 Hook，并在系统锁屏时钟编辑的字体页注入时钟避让开关；仅控制功能启用，不影响单个壁纸的开关状态",
+                    ),
                     checked = clockCustomSettings.avoidanceEnabled,
                     onCheckedChange = { value ->
                         clockCustomStore.update(clockHorizontalService) {
                             it.copy(avoidanceEnabled = value)
                         }
                         clockCustomSettings = clockCustomStore.settings
+                    },
+                )
+                SwitchPreference(
+                    title = tr("lockscreen_clock_tilt_3d", "3D 倾斜时钟"),
+                    summary = tr(
+                        "lockscreen_clock_tilt_3d_summary",
+                        "开启后启用 3D 倾斜时钟 Hook，并在系统锁屏时钟编辑的字体页注入 3D 倾斜时钟开关与角度调节；仅控制功能启用，不影响单个壁纸的开关状态",
+                    ),
+                    checked = clockTiltSettings.enabled,
+                    onCheckedChange = { value ->
+                        clockTiltStore.update(clockHorizontalService) {
+                            it.copy(enabled = value)
+                        }
+                        clockTiltSettings = clockTiltStore.settings
+                    },
+                )
+                SwitchPreference(
+                    title = tr("lockscreen_clock_liquid_glass", "液态玻璃时钟"),
+                    summary = tr(
+                        "lockscreen_clock_liquid_glass_summary",
+                        "开启后，在锁屏时钟编辑的“效果”中新增“液态玻璃”材质选项（保留原版“玻璃”材质），支持调节透明度、折射强度与高光强度",
+                    ),
+                    checked = clockGlassRefractionSettings.liquidGlass,
+                    onCheckedChange = { value ->
+                        clockGlassRefractionStore.update(clockHorizontalService) {
+                            it.copy(liquidGlass = value)
+                        }
+                        clockGlassRefractionSettings = clockGlassRefractionStore.settings
                     },
                 )
                 SwitchPreference(
@@ -12506,7 +13101,7 @@ private fun LockscreenShortcutBackgroundPage(back: () -> Unit) {
     AppPage(tr("锁屏快捷功能背景", "锁屏快捷功能背景"), back, restartScopes = setOf(ScopeApplication.SYSTEM_UI, ScopeApplication.AOD)) { padding, scroll ->
         AppList(padding, scroll, 28) {
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     SwitchPreference(title = tr("为锁屏快捷功能按钮添加背景", "为锁屏快捷功能按钮添加背景"), checked = state.enabled, onCheckedChange = { enabled ->
                         updateBackground { it.copy(enabled = enabled) }
                     })
@@ -12525,7 +13120,7 @@ private fun LockscreenShortcutBackgroundPage(back: () -> Unit) {
                 AnimatedVisibility(state.enabled, enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f), exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f)) {
                     Column {
                         SmallTitle(tr("材质参数调整", "材质参数调整"), insideMargin = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp))
-                        Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                        Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                             when (state.backgroundMode) {
                                 1 -> ShortcutBackgroundColorPreference(color = state.pureColor, onColorChange = { value -> updateBackground { it.copy(pureColor = value) } })
                                 2 -> Column {
@@ -12744,7 +13339,7 @@ private fun LyricLibraryPage(back: () -> Unit) {
             items(entries, key = LocalLyricEntry::id) { entry ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 22.5.dp,
+                    cornerRadius = 26.dp,
                     insideMargin = PaddingValues(16.dp),
                     onClick = {
                         if (selectionMode) toggleSelection(entry.id) else openEditor(entry)
@@ -12792,130 +13387,107 @@ private fun LyricLibraryPage(back: () -> Unit) {
     if (showEditor) {
         val canSave = title.isNotBlank() && artist.isNotBlank()
             && (editingId != null || lyricBytes != null)
-        WindowDialog(show = true, onDismissRequest = { showEditor = false }) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                TextField(
-                    value = title,
-                    onValueChange = { title = it.take(256) },
-                    label = tr("歌曲标题", "歌曲标题"),
-                    useLabelAsPlaceholder = true,
-                    singleLine = true,
-                    cornerRadius = 999.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                TextField(
-                    value = artist,
-                    onValueChange = { artist = it.take(256) },
-                    label = tr("歌曲艺术家", "歌曲艺术家"),
-                    useLabelAsPlaceholder = true,
-                    singleLine = true,
-                    cornerRadius = 999.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                TextField(
-                    value = aliases,
-                    onValueChange = { aliases = it.take(1024) },
-                    label = tr("歌曲别名（使用逗号分隔）", "歌曲别名（使用逗号分隔）"),
-                    useLabelAsPlaceholder = true,
-                    singleLine = true,
-                    cornerRadius = 999.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                GlassDialogButton(
+        AppInputSheet(
+            show = true,
+            title = if (editingId != null) tr("编辑", "编辑") else tr("歌词文件", "歌词文件"),
+            onDismissRequest = { showEditor = false },
+            onConfirm = {
+                runCatching {
+                    store.save(editingId, title, artist, aliases, lyricBytes)
+                    entries = store.entries()
+                }.onSuccess {
+                    showEditor = false
+                }.onFailure {
+                    Toast.makeText(context, tr("歌词保存失败", "歌词保存失败"), Toast.LENGTH_SHORT).show()
+                }
+            },
+            confirmEnabled = canSave,
+            confirmLabel = tr("保存", "保存"),
+            initiallyExpanded = true,
+        ) {
+            MochiFormField(
+                value = title,
+                onValueChange = { title = it.take(256) },
+                label = tr("歌曲标题", "歌曲标题"),
+                singleLine = true,
+            )
+            MochiFormField(
+                value = artist,
+                onValueChange = { artist = it.take(256) },
+                label = tr("歌曲艺术家", "歌曲艺术家"),
+                singleLine = true,
+            )
+            MochiFormField(
+                value = aliases,
+                onValueChange = { aliases = it.take(1024) },
+                label = tr("歌曲别名（使用逗号分隔）", "歌曲别名（使用逗号分隔）"),
+                singleLine = true,
+            )
+            AppSheetListCard {
+                MochiSheetListRow(
+                    title = if (editingId != null || lyricBytes != null) {
+                        tr("歌词文件 · 已导入", "歌词文件 · 已导入")
+                    } else {
+                        tr("歌词文件", "歌词文件")
+                    },
+                    chevron = true,
                     onClick = { picker.launch(arrayOf("*/*")) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        if (editingId != null || lyricBytes != null) {
-                            tr("歌词文件 · 已导入", "歌词文件 · 已导入")
-                        } else {
-                            tr("歌词文件", "歌词文件")
-                        },
-                    )
-                }
+                )
                 if (editingId != null) {
-                    GlassDialogButton(
+                    MochiSheetListRow(
+                        title = tr("删除", "删除"),
+                        destructive = true,
                         onClick = { confirmDelete = true },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(tr("删除", "删除"), color = ComposeColor(0xFFD32F2F))
-                    }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GlassDialogButton(
-                        onClick = { showEditor = false },
-                        modifier = Modifier.weight(1f),
-                    ) { Text(tr("取消", "取消")) }
-                    GlassDialogButton(
-                        onClick = {
-                            runCatching {
-                                store.save(editingId, title, artist, aliases, lyricBytes)
-                                entries = store.entries()
-                            }.onSuccess {
-                                showEditor = false
-                            }.onFailure {
-                                Toast.makeText(context, tr("歌词保存失败", "歌词保存失败"), Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                        enabled = canSave,
-                        colors = ButtonDefaults.buttonColorsPrimary(),
-                    ) { Text(tr("保存", "保存")) }
+                    )
                 }
             }
         }
     }
 
     if (confirmDelete) {
-        WindowDialog(show = true, onDismissRequest = { confirmDelete = false }) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    tr("删除这首歌？", "删除这首歌？"),
-                    style = MiuixTheme.textStyles.title3,
-                    fontWeight = FontWeight.Bold,
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GlassDialogButton(
-                        onClick = { confirmDelete = false },
-                        modifier = Modifier.weight(1f),
-                    ) { Text(tr("取消", "取消")) }
-                    GlassDialogButton(
-                        onClick = {
-                            editingId?.let(store::delete)
-                            entries = store.entries()
-                            confirmDelete = false
-                            showEditor = false
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) { Text(tr("删除", "删除"), color = ComposeColor(0xFFD32F2F)) }
-                }
+        WindowDialog(
+            show = true,
+            title = tr("删除这首歌？", "删除这首歌？"),
+            onDismissRequest = { confirmDelete = false },
+        ) {
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassDialogButton(
+                    onClick = { confirmDelete = false },
+                    modifier = Modifier.weight(1f),
+                ) { Text(tr("取消", "取消")) }
+                GlassDialogButton(
+                    onClick = {
+                        editingId?.let(store::delete)
+                        entries = store.entries()
+                        confirmDelete = false
+                        showEditor = false
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { Text(tr("删除", "删除"), color = ComposeColor(0xFFD32F2F)) }
             }
         }
     }
 
     if (confirmBatchDelete) {
-        WindowDialog(show = true, onDismissRequest = { confirmBatchDelete = false }) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    tr("删除所选歌词？", "删除所选歌词？"),
-                    style = MiuixTheme.textStyles.title3,
-                    fontWeight = FontWeight.Bold,
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GlassDialogButton(
-                        onClick = { confirmBatchDelete = false },
-                        modifier = Modifier.weight(1f),
-                    ) { Text(tr("取消", "取消")) }
-                    GlassDialogButton(
-                        onClick = {
-                            store.delete(selectedIds)
-                            entries = store.entries()
-                            confirmBatchDelete = false
-                            closeSelection()
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) { Text(tr("删除", "删除"), color = ComposeColor(0xFFD32F2F)) }
-                }
+        WindowDialog(
+            show = true,
+            title = tr("删除所选歌词？", "删除所选歌词？"),
+            onDismissRequest = { confirmBatchDelete = false },
+        ) {
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassDialogButton(
+                    onClick = { confirmBatchDelete = false },
+                    modifier = Modifier.weight(1f),
+                ) { Text(tr("取消", "取消")) }
+                GlassDialogButton(
+                    onClick = {
+                        store.delete(selectedIds)
+                        entries = store.entries()
+                        confirmBatchDelete = false
+                        closeSelection()
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { Text(tr("删除", "删除"), color = ComposeColor(0xFFD32F2F)) }
             }
         }
     }
@@ -12942,7 +13514,7 @@ private fun GlassSegmentedTabs(
             .fillMaxWidth()
             .height(42.dp * 0.93f * 0.97f)
             .clip(shape)
-            .drawBackdrop(
+            .drawAppGlassBackdrop(
                 backdrop = backdrop,
                 shape = { shape },
                 effects = {
@@ -13242,13 +13814,12 @@ private fun LockscreenTemplateLimitDialog(
     onSave: (Int) -> Unit,
 ) {
     var value by remember(show, current) { mutableStateOf(current.toString()) }
-    WindowDialog(show = show, onDismissRequest = onDismiss) {
+    WindowDialog(
+        show = show,
+        title = tr("\u81ea\u5b9a\u4e49\u9501\u5c4f\u642d\u914d\u6570\u91cf", "\u81ea\u5b9a\u4e49\u9501\u5c4f\u642d\u914d\u6570\u91cf"),
+        onDismissRequest = onDismiss,
+    ) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                tr("\u81ea\u5b9a\u4e49\u9501\u5c4f\u642d\u914d\u6570\u91cf", "\u81ea\u5b9a\u4e49\u9501\u5c4f\u642d\u914d\u6570\u91cf"),
-                style = MiuixTheme.textStyles.title3,
-                fontWeight = FontWeight.Bold,
-            )
             TextField(
                 value = value,
                 onValueChange = { value = it.filter(Char::isDigit).take(3) },
@@ -13260,18 +13831,12 @@ private fun LockscreenTemplateLimitDialog(
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onDismiss, Modifier.weight(1f)) {
-                    Text(tr("\u53d6\u6d88", "\u53d6\u6d88"))
-                }
+                GlassDialogButton(onDismiss, Modifier.weight(1f)) { Text(tr("\u53d6\u6d88", "\u53d6\u6d88")) }
                 GlassDialogButton(
-                    onClick = {
-                        onSave(value.toIntOrNull()?.coerceIn(20, 200) ?: current.coerceIn(20, 200))
-                    },
+                    onClick = { onSave(value.toIntOrNull()?.coerceIn(20, 200) ?: current.coerceIn(20, 200)) },
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColorsPrimary(),
-                ) {
-                    Text(tr("\u4fdd\u5b58", "\u4fdd\u5b58"))
-                }
+                ) { Text(tr("\u4fdd\u5b58", "\u4fdd\u5b58")) }
             }
         }
     }
@@ -13285,13 +13850,12 @@ private fun RearScreenWallpaperLimitDialog(
     onSave: (Int) -> Unit,
 ) {
     var value by remember(show, current) { mutableStateOf(current.toString()) }
-    WindowDialog(show = show, onDismissRequest = onDismiss) {
+    WindowDialog(
+        show = show,
+        title = tr("自定义背屏壁纸数量", "自定义背屏壁纸数量"),
+        onDismissRequest = onDismiss,
+    ) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                tr("自定义背屏壁纸数量", "自定义背屏壁纸数量"),
-                style = MiuixTheme.textStyles.title3,
-                fontWeight = FontWeight.Bold,
-            )
             TextField(
                 value = value,
                 onValueChange = { value = it.filter(Char::isDigit).take(3) },
@@ -13326,13 +13890,12 @@ private fun LockscreenCustomBottomTextDialog(
     onSave: (String) -> Unit,
 ) {
     var value by remember(show, current) { mutableStateOf(current) }
-    WindowDialog(show = show, onDismissRequest = onDismiss) {
+    WindowDialog(
+        show = show,
+        title = tr("lockscreenBottomCustomText", "自定义锁屏底部文本"),
+        onDismissRequest = onDismiss,
+    ) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                tr("lockscreenBottomCustomText", "自定义锁屏底部文本"),
-                style = MiuixTheme.textStyles.title3,
-                fontWeight = FontWeight.Bold,
-            )
             TextField(
                 value = value,
                 onValueChange = { value = it.take(LOCKSCREEN_BOTTOM_CUSTOM_TEXT_MAX_LEN) },
@@ -13362,9 +13925,12 @@ private fun LockscreenWidgetDeviceNameDialog(
     onSave: (String) -> Unit,
 ) {
     var value by remember(show, current) { mutableStateOf(current) }
-    WindowDialog(show = show, onDismissRequest = onDismiss) {
+    WindowDialog(
+        show = show,
+        title = tr("自定义设备名称", "自定义设备名称"),
+        onDismissRequest = onDismiss,
+    ) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(tr("自定义设备名称", "自定义设备名称"), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
             TextField(
                 value = value,
                 onValueChange = { value = it.take(64) },
@@ -13504,48 +14070,51 @@ private fun SaveCurrentWallpaperDialog(show: Boolean, onDismiss: () -> Unit) {
             }
         }
     }
-    WindowDialog(show = true, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(tr("保存当前壁纸", "保存当前壁纸"), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(state = if (saveLock) ToggleableState.On else ToggleableState.Off, onClick = { saveLock = !saveLock })
-                Text(tr("锁屏壁纸", "锁屏壁纸"), modifier = Modifier.padding(start = 8.dp).clickable { saveLock = !saveLock })
+    AppMochiSheet(show = true, onDismissRequest = onDismiss, dismissEnabled = !saving) {
+        AppMochiSheetHeader(
+            title = tr("保存当前壁纸", "保存当前壁纸"),
+            onClose = onDismiss,
+            onConfirm = {
+                val tree = directory ?: return@AppMochiSheetHeader
+                saving = true
+                scope.launch {
+                    val success = withContext(Dispatchers.IO) {
+                        runCatching { exportCurrentWallpapers(context, tree, saveLock, saveHome) }
+                            .onFailure { error -> Log.e("HyperChanger", "Wallpaper export failed", error) }
+                            .isSuccess
+                    }
+                    saving = false
+                    Toast.makeText(context, if (success) tr("壁纸保存成功", "壁纸保存成功") else tr("壁纸保存失败", "壁纸保存失败"), Toast.LENGTH_SHORT).show()
+                    if (success) onDismiss()
+                }
+            },
+            closeEnabled = !saving,
+            confirmEnabled = directory != null && (saveLock || saveHome) && !saving,
+            confirmLabel = tr("保存", "保存"),
+        )
+        AppMochiSheetContent(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            AppSheetListCard {
+                MochiSheetListRow(
+                    title = tr("锁屏壁纸", "锁屏壁纸"),
+                    checked = saveLock,
+                    enabled = !saving,
+                    onClick = { saveLock = !saveLock },
+                )
+                MochiSheetListRow(
+                    title = tr("桌面壁纸", "桌面壁纸"),
+                    checked = saveHome,
+                    enabled = !saving,
+                    onClick = { saveHome = !saveHome },
+                )
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(state = if (saveHome) ToggleableState.On else ToggleableState.Off, onClick = { saveHome = !saveHome })
-                Text(tr("桌面壁纸", "桌面壁纸"), modifier = Modifier.padding(start = 8.dp).clickable { saveHome = !saveHome })
-            }
-            GlassDialogButton(onClick = { chooseDirectory.launch(directory) }, modifier = Modifier.fillMaxWidth()) {
-                Text(tr("选择输出目录", "选择输出目录"))
-            }
-            Text(
-                directory?.let(::wallpaperExportDirectoryLabel) ?: tr("未选择目录", "未选择目录"),
-                style = MiuixTheme.textStyles.body2,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onDismiss, Modifier.weight(1f)) { Text(tr("取消", "取消")) }
-                GlassDialogButton(
-                    onClick = {
-                        val tree = directory ?: return@GlassDialogButton
-                        saving = true
-                        scope.launch {
-                            val success = withContext(Dispatchers.IO) {
-                                runCatching { exportCurrentWallpapers(context, tree, saveLock, saveHome) }
-                                    .onFailure { error -> Log.e("HyperChanger", "Wallpaper export failed", error) }
-                                    .isSuccess
-                            }
-                            saving = false
-                            Toast.makeText(context, if (success) tr("壁纸保存成功", "壁纸保存成功") else tr("壁纸保存失败", "壁纸保存失败"), Toast.LENGTH_SHORT).show()
-                            if (success) onDismiss()
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                    enabled = directory != null && (saveLock || saveHome) && !saving,
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                ) { Text(tr("保存", "保存")) }
+            AppSheetListCard {
+                MochiSheetListRow(
+                    title = tr("选择输出目录", "选择输出目录"),
+                    subtitle = directory?.let(::wallpaperExportDirectoryLabel) ?: tr("未选择目录", "未选择目录"),
+                    chevron = true,
+                    enabled = !saving,
+                    onClick = { chooseDirectory.launch(directory) },
+                )
             }
         }
     }
@@ -13779,11 +14348,13 @@ private fun LockscreenWidgetEditor(
             ) == PackageManager.PERMISSION_GRANTED
         if (!granted) requestCalendarPermission.launch(Manifest.permission.READ_CALENDAR)
     }
-    val allItems = lockscreenWidgetEditorItems()
-    val selectedItems = remember(settings.lockscreenWidgetItems, settings.lockscreenWidgetOrder, extSettings) {
-        lockscreenWidgetItemsInOrder(settings.lockscreenWidgetItems, settings.lockscreenWidgetOrder, extSettings)
+    val allItems = remember(activeLanguageStrings) { lockscreenWidgetEditorItems() }
+    val selectedItems = remember(settings.lockscreenWidgetItems, settings.lockscreenWidgetOrder, extSettings, allItems) {
+        val byId = allItems.associateBy(LockscreenWidgetEditorItem::id)
+        extSettings.resolveSelectedIds(settings.lockscreenWidgetItems, settings.lockscreenWidgetOrder).mapNotNull(byId::get)
     }
     val selectedIds = remember(selectedItems) { selectedItems.map(LockscreenWidgetEditorItem::id) }
+    val selectedIdSet = remember(selectedIds) { selectedIds.toSet() }
     val selectedGrid = remember(selectedIds) { checkNotNull(packLockscreenWidgets(selectedIds)) }
     val usedSlots = remember(selectedIds) { selectedIds.sumOf(LockscreenWidgetIds::slotCost) }
     val customPreview by produceState<Bitmap?>(
@@ -13793,9 +14364,20 @@ private fun LockscreenWidgetEditor(
         value = withContext(Dispatchers.IO) {
             lockscreenWidgetPreviewFile(context)
                 .takeIf(File::exists)
-                ?.let { BitmapFactory.decodeFile(it.absolutePath) }
+                ?.let { file ->
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(file.absolutePath, bounds)
+                    val maxEdge = maxOf(bounds.outWidth, bounds.outHeight)
+                    var sample = 1
+                    while (maxEdge / sample > 1080) sample *= 2
+                    BitmapFactory.decodeFile(
+                        file.absolutePath,
+                        BitmapFactory.Options().apply { inSampleSize = sample },
+                    )
+                }
         }
     }
+    val customPreviewImage = remember(customPreview) { customPreview?.asImageBitmap() }
     val previewTint by produceState(
         initialValue = ComposeColor(0xFF5F8FC5),
         key1 = customPreview,
@@ -13805,6 +14387,7 @@ private fun LockscreenWidgetEditor(
             val bitmap = customPreview ?: BitmapFactory.decodeResource(
                 context.resources,
                 R.drawable.lockscreen_widget_preview_background,
+                BitmapFactory.Options().apply { inSampleSize = 4 },
             )
             ComposeColor(lockscreenWidgetPreviewTint(bitmap))
         }
@@ -13812,8 +14395,6 @@ private fun LockscreenWidgetEditor(
     // Only the background image is recorded. The tiles below consume this backdrop as siblings,
     // which avoids the self-sampling RenderNode cycle seen when entering this editor previously.
     val previewBackdrop = rememberLayerBackdrop()
-    // The library has its own recorder for the same reason: tiles only consume a sibling layer.
-    val libraryBackdrop = rememberLayerBackdrop()
     val pickPreviewBackground = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         runCatching {
@@ -13845,7 +14426,7 @@ private fun LockscreenWidgetEditor(
     }
     fun commitSelection(nextIds: List<String>) {
         val normalized = normalizeLockscreenWidgetSelection(nextIds)
-        if (normalized.isEmpty()) return
+        if (normalized.isEmpty() || normalized == selectedIds) return
         updateExt {
             it.copy(
                 extActive = true,
@@ -13854,11 +14435,12 @@ private fun LockscreenWidgetEditor(
         }
         val legacyFlags = normalized.mapNotNull(LockscreenWidgetIds.ID_TO_LEGACY_FLAG::get)
         val legacyMask = legacyFlags.fold(0) { acc, f -> acc or f }
-        if (legacyMask != 0) {
+        val legacyOrderStr = legacyFlags.joinToString(",")
+        if (legacyMask != 0 && (legacyMask != settings.lockscreenWidgetItems || legacyOrderStr != settings.lockscreenWidgetOrder)) {
             update {
                 it.copy(
                     lockscreenWidgetItems = legacyMask,
-                    lockscreenWidgetOrder = legacyFlags.joinToString(","),
+                    lockscreenWidgetOrder = legacyOrderStr,
                 )
             }
         }
@@ -13913,13 +14495,13 @@ private fun LockscreenWidgetEditor(
                 Box(
                     Modifier
                         .matchParentSize()
-                        .clip(RoundedCornerShape(22.5.dp))
+                        .clip(RoundedCornerShape(26.dp))
                         .background(ComposeColor(0xFF54A9F4))
                         .layerBackdrop(previewBackdrop),
                 ) {
-                    if (customPreview != null) {
+                    if (customPreviewImage != null) {
                         Image(
-                            bitmap = customPreview!!.asImageBitmap(),
+                            bitmap = customPreviewImage,
                             contentDescription = null,
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop,
@@ -13933,7 +14515,7 @@ private fun LockscreenWidgetEditor(
                         )
                     }
                 }
-                Box(Modifier.matchParentSize().clip(RoundedCornerShape(22.5.dp))) {
+                Box(Modifier.matchParentSize().clip(RoundedCornerShape(26.dp))) {
                     if (extSettings.followClockBottom) {
                         Column(
                             modifier = Modifier
@@ -13978,6 +14560,7 @@ private fun LockscreenWidgetEditor(
                                                 signatureColor = settings.lockscreenWidgetSignatureColor,
                                                 signatureScale = settings.lockscreenWidgetSignatureScale,
                                                 signatureBackground = settings.lockscreenWidgetSignatureBackground,
+                                                signatureVersion = settings.lockscreenWidgetSignatureVersion,
                                                 extSettings = extSettings,
                                                 backgroundShape = backgroundShape,
                                                 tileSize = DpSize(
@@ -14015,32 +14598,26 @@ private fun LockscreenWidgetEditor(
                         horizontalArrangement = Arrangement.spacedBy(if (selectedItems.size >= 4) 8.dp else 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        (selectedItems + allItems.filter { item -> item.id !in selectedIds })
-                            .forEach { item ->
-                                key(item.id) {
-                                    AnimatedVisibility(
-                                        visible = item.id in selectedIds,
-                                        enter = slideInVertically(tween(240)) { it } + fadeIn(tween(180)),
-                                        exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(150)),
-                                    ) {
-                                        LockscreenWidgetPreviewTile(
-                                            item = item,
-                                            removable = true,
-                                            onRemove = { setItem(item, false) },
-                                            onMove = { steps -> moveItem(item, steps) },
-                                            compact = selectedItems.size >= 4,
-                                            backdrop = previewBackdrop,
-                                            glassTint = previewTint,
-                                            signatureType = settings.lockscreenWidgetSignatureType,
-                                            signatureColor = settings.lockscreenWidgetSignatureColor,
-                                            signatureScale = settings.lockscreenWidgetSignatureScale,
-                                            signatureBackground = settings.lockscreenWidgetSignatureBackground,
-                                            extSettings = extSettings,
-                                            backgroundShape = backgroundShape,
-                                        )
-                                    }
-                                }
+                        selectedItems.forEach { item ->
+                            key(item.id) {
+                                LockscreenWidgetPreviewTile(
+                                    item = item,
+                                    removable = true,
+                                    onRemove = { setItem(item, false) },
+                                    onMove = { steps -> moveItem(item, steps) },
+                                    compact = selectedItems.size >= 4,
+                                    backdrop = previewBackdrop,
+                                    glassTint = previewTint,
+                                    signatureType = settings.lockscreenWidgetSignatureType,
+                                    signatureColor = settings.lockscreenWidgetSignatureColor,
+                                    signatureScale = settings.lockscreenWidgetSignatureScale,
+                                    signatureBackground = settings.lockscreenWidgetSignatureBackground,
+                                    signatureVersion = settings.lockscreenWidgetSignatureVersion,
+                                    extSettings = extSettings,
+                                    backgroundShape = backgroundShape,
+                                )
                             }
+                        }
                     }
                 }
             }
@@ -14060,7 +14637,7 @@ private fun LockscreenWidgetEditor(
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 22.5.dp,
+                cornerRadius = 26.dp,
                 insideMargin = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
             ) {
                 Column(Modifier.fillMaxWidth()) {
@@ -14068,61 +14645,53 @@ private fun LockscreenWidgetEditor(
                         selectedCategory = selectedCategory,
                         onSelect = { selectedCategory = it },
                     )
-                    Box(Modifier.fillMaxWidth()) {
-                        Box(
-                            Modifier
-                                .matchParentSize()
-                                // CardDefaults uses surfaceContainer; record the same default color.
-                                .background(MiuixTheme.colorScheme.surfaceContainer)
-                                .layerBackdrop(libraryBackdrop),
-                        )
-                        val filteredItems = if (selectedCategory == LockscreenWidgetCategory.ALL) {
-                            allItems
-                        } else {
-                            allItems.filter { it.category == selectedCategory }
+                    val visibleLibraryItems = remember(allItems, selectedCategory, selectedIdSet) {
+                        allItems.filter { item ->
+                            (selectedCategory == LockscreenWidgetCategory.ALL || item.category == selectedCategory) &&
+                                item.id !in selectedIdSet
                         }
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            filteredItems.forEach { item ->
-                                key(item.id) {
-                                    AnimatedVisibility(
-                                        visible = item.id !in selectedIds,
-                                        enter = slideInVertically(tween(240)) { -it } + fadeIn(tween(180)),
-                                        exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(150)),
-                                    ) {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(5.dp),
-                                        ) {
-                                            LockscreenWidgetPreviewTile(
-                                                item = item,
-                                                removable = false,
-                                                onAdd = { setItem(item, true) },
-                                                backdrop = libraryBackdrop,
-                                                glassTint = MiuixTheme.colorScheme.onSurface.let { foreground ->
-                                                    if (foreground.luminance() < .5f) ComposeColor(0xFF4E545D) else MiuixTheme.colorScheme.surface
-                                                }.copy(alpha = .46f),
-                                                contentColor = MiuixTheme.colorScheme.onSurface,
-                                                signatureType = settings.lockscreenWidgetSignatureType,
-                                                signatureColor = settings.lockscreenWidgetSignatureColor,
-                                                signatureScale = settings.lockscreenWidgetSignatureScale,
-                                                signatureBackground = settings.lockscreenWidgetSignatureBackground,
-                                                extSettings = extSettings,
-                                                backgroundShape = backgroundShape,
-                                            )
-                                            Text(
-                                                text = item.title,
-                                                style = MiuixTheme.textStyles.footnote1,
-                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.widthIn(max = if (item.wide) 142.dp else 68.dp),
-                                                textAlign = TextAlign.Center,
-                                            )
-                                        }
-                                    }
+                    }
+                    val libraryOnSurface = MiuixTheme.colorScheme.onSurface
+                    val libraryTileTint = remember(libraryOnSurface) {
+                        val isDark = libraryOnSurface.luminance() >= .5f
+                        if (isDark) ComposeColor.White.copy(alpha = 0.14f)
+                        else ComposeColor(0xFF4E545D).copy(alpha = 0.24f)
+                    }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        visibleLibraryItems.forEach { item ->
+                            key(item.id) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    LockscreenWidgetPreviewTile(
+                                        item = item,
+                                        removable = false,
+                                        onAdd = { setItem(item, true) },
+                                        backdrop = null,
+                                        glassTint = libraryTileTint,
+                                        contentColor = libraryOnSurface,
+                                        signatureType = settings.lockscreenWidgetSignatureType,
+                                        signatureColor = settings.lockscreenWidgetSignatureColor,
+                                        signatureScale = settings.lockscreenWidgetSignatureScale,
+                                        signatureBackground = settings.lockscreenWidgetSignatureBackground,
+                                        signatureVersion = settings.lockscreenWidgetSignatureVersion,
+                                        extSettings = extSettings,
+                                        backgroundShape = backgroundShape,
+                                    )
+                                    Text(
+                                        text = item.title,
+                                        style = MiuixTheme.textStyles.footnote1,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = if (item.wide) 142.dp else 68.dp),
+                                        textAlign = TextAlign.Center,
+                                    )
                                 }
                             }
                         }
@@ -14227,12 +14796,99 @@ private fun LockscreenWidgetPreviewTile(
     signatureColor: Int = 0xFFFFFFFF.toInt(),
     signatureScale: Int = 100,
     signatureBackground: Boolean = true,
+    signatureVersion: Long = 0L,
     extSettings: LockscreenWidgetExtendedSettings = LockscreenWidgetExtendedSettings(),
     backgroundShape: LockscreenWidgetBackgroundShape = LockscreenWidgetBackgroundShape.CAPSULE,
     tileSize: DpSize? = null,
     onGridMove: ((Float, Float) -> Unit)? = null,
     gridPitch: Dp = 72.dp,
 ) {
+    val circleSize = if (compact) 56.dp else 64.dp
+    val tall = LockscreenTallWidget.find(item.id)
+    val width = tileSize?.width ?: when {
+        item.kind == LockscreenWidgetEditorKind.DETAIL_WEATHER ||
+            item.kind == LockscreenWidgetEditorKind.DETAIL_BATTERY -> if (removable) 151.dp else 142.dp
+        item.wide -> 142.dp
+        else -> circleSize
+    }
+    val height = tileSize?.height ?: when {
+        tall != null -> 136.dp
+        item.wide -> 64.dp
+        else -> circleSize
+    }
+    val shape = when {
+        !item.surface && (item.kind == LockscreenWidgetEditorKind.DETAIL_WEATHER ||
+            item.kind == LockscreenWidgetEditorKind.DETAIL_BATTERY) -> RoundedCornerShape(18.dp)
+        else -> backgroundShape.previewShape()
+    }
+    val showSurface = item.surface &&
+        (item.kind != LockscreenWidgetEditorKind.SIGNATURE || signatureBackground)
+    val isCircularRing = item.kind == LockscreenWidgetEditorKind.UV_INDEX ||
+        item.kind == LockscreenWidgetEditorKind.PRESSURE ||
+        item.kind == LockscreenWidgetEditorKind.BATTERY_RING
+    val contentModifier = if (isCircularRing) {
+        Modifier
+            .fillMaxSize()
+            .padding((if (showSurface) backgroundShape.contentInsetDp(false) else 0).dp)
+    } else {
+        Modifier
+            .fillMaxSize()
+            .padding(
+                horizontal = ((if (item.wide) 6 else 2) +
+                    if (showSurface) backgroundShape.contentInsetDp(item.wide) else 0).dp,
+            )
+            .then(
+                if (item.surface &&
+                    (item.kind == LockscreenWidgetEditorKind.DETAIL_WEATHER ||
+                        item.kind == LockscreenWidgetEditorKind.DETAIL_BATTERY)
+                ) {
+                    Modifier.graphicsLayer {
+                        scaleX = .88f
+                        scaleY = .88f
+                    }
+                } else {
+                    Modifier
+                },
+            )
+    }
+    val interactive = onMove != null || onGridMove != null || backdrop != null
+    if (!interactive) {
+        Box(
+            modifier = Modifier
+                .size(width, height)
+                .then(
+                    if (showSurface) {
+                        Modifier
+                            .clip(shape)
+                            .background(glassTint)
+                            .border(0.5.dp, contentColor.copy(alpha = 0.10f), shape)
+                    } else {
+                        Modifier
+                    },
+                )
+                .clickable { onAdd?.invoke() },
+        ) {
+            if (tall != null) {
+                LockscreenTallWidgetPreview(
+                    tall,
+                    contentColor,
+                    Modifier.matchParentSize().padding(horizontal = backgroundShape.contentInsetDp(item.wide).dp),
+                )
+            } else {
+                LockscreenWidgetPreviewContent(
+                    item = item,
+                    modifier = contentModifier,
+                    signatureType = signatureType,
+                    signatureColor = signatureColor,
+                    signatureScale = signatureScale,
+                    signatureVersion = signatureVersion,
+                    contentColor = contentColor,
+                    extSettings = extSettings,
+                )
+            }
+        }
+        return
+    }
     var dragOffset by remember(item.id) { mutableFloatStateOf(0f) }
     var dragOffsetY by remember(item.id) { mutableFloatStateOf(0f) }
     val latestMove by rememberUpdatedState(onMove)
@@ -14261,26 +14917,6 @@ private fun LockscreenWidgetPreviewTile(
             )
         }
     }
-    val circleSize = if (compact) 56.dp else 64.dp
-    val tall = LockscreenTallWidget.find(item.id)
-    val width = tileSize?.width ?: when {
-        item.kind == LockscreenWidgetEditorKind.DETAIL_WEATHER ||
-            item.kind == LockscreenWidgetEditorKind.DETAIL_BATTERY -> if (removable) 151.dp else 142.dp
-        item.wide -> 142.dp
-        else -> circleSize
-    }
-    val height = tileSize?.height ?: when {
-        tall != null -> 136.dp
-        item.wide -> 64.dp
-        else -> circleSize
-    }
-    val shape = when {
-        !item.surface && (item.kind == LockscreenWidgetEditorKind.DETAIL_WEATHER ||
-            item.kind == LockscreenWidgetEditorKind.DETAIL_BATTERY) -> RoundedCornerShape(18.dp)
-        else -> backgroundShape.previewShape()
-    }
-    val showSurface = item.surface &&
-        (item.kind != LockscreenWidgetEditorKind.SIGNATURE || signatureBackground)
     val interactionModifier = if (onMove == null && onGridMove == null) {
         Modifier.clickable { onAdd?.invoke() }
     } else {
@@ -14306,6 +14942,30 @@ private fun LockscreenWidgetPreviewTile(
             )
         }
     }
+    val shapeProvider = remember(shape) { { shape } }
+    val effectsBlock: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(dragFeedback) {
+        {
+            vibrancy()
+            blur(3.dp.toPx())
+            lens(
+                8.dp.toPx() + dragFeedback.pressProgress * 10.dp.toPx(),
+                16.dp.toPx() + dragFeedback.pressProgress * 12.dp.toPx(),
+                chromaticAberration = true,
+            )
+        }
+    }
+    val highlightProvider: () -> Highlight? = remember(dragFeedback) {
+        { Highlight.Default.copy(alpha = .62f + dragFeedback.pressProgress * .3f) }
+    }
+    val layerBlock: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit = remember(dragFeedback) {
+        {
+            scaleX = dragFeedback.scaleX
+            scaleY = dragFeedback.scaleY
+        }
+    }
+    val onDrawSurfaceBlock: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = remember(glassTint) {
+        { drawRect(glassTint.copy(alpha = 0.38f)) }
+    }
     Box(Modifier.graphicsLayer { translationX = dragOffset; translationY = dragOffsetY }) {
         Box(
             modifier = Modifier
@@ -14316,114 +14976,49 @@ private fun LockscreenWidgetPreviewTile(
                 .then(interactionModifier)
                 .then(
                     if (showSurface && backdrop != null) {
-                        Modifier.drawBackdrop(
+                        Modifier.drawAppGlassBackdrop(
                             backdrop = backdrop,
-                            shape = { shape },
-                            effects = {
-                                vibrancy()
-                                blur(3.dp.toPx())
-                                lens(
-                                    8.dp.toPx() + dragFeedback.pressProgress * 10.dp.toPx(),
-                                    16.dp.toPx() + dragFeedback.pressProgress * 12.dp.toPx(),
-                                    chromaticAberration = true,
-                                )
-                            },
-                            highlight = { Highlight.Default.copy(alpha = .62f + dragFeedback.pressProgress * .3f) },
-                            layerBlock = {
-                                scaleX = dragFeedback.scaleX
-                                scaleY = dragFeedback.scaleY
-                            },
-                            onDrawSurface = { drawRect(glassTint.copy(alpha = 0.38f)) },
+                            shape = shapeProvider,
+                            effects = effectsBlock,
+                            highlight = highlightProvider,
+                            layerBlock = layerBlock,
+                            onDrawSurface = onDrawSurfaceBlock,
                         ).then(highlight.modifier)
                     } else if (showSurface) {
                         Modifier.background(ComposeColor(0xFFB7B7B7))
                     } else {
                         Modifier
-                    }
+                    },
                 ),
         ) {
             if (tall != null) {
-                LockscreenTallWidgetPreview(tall, contentColor, Modifier.matchParentSize()
-                    .padding(horizontal = backgroundShape.contentInsetDp(item.wide).dp))
-            } else LockscreenWidgetPreviewContent(
-                item = item,
-                modifier = Modifier
-                    .matchParentSize()
-                    .padding(horizontal = ((if (item.wide) 6 else 2) +
-                        if (showSurface) backgroundShape.contentInsetDp(item.wide) else 0).dp)
-                    .then(
-                        if (item.surface &&
-                            (item.kind == LockscreenWidgetEditorKind.DETAIL_WEATHER ||
-                                item.kind == LockscreenWidgetEditorKind.DETAIL_BATTERY)
-                        ) {
-                            Modifier.graphicsLayer {
-                                scaleX = .88f
-                                scaleY = .88f
-                            }
-                        } else {
-                            Modifier
-                        },
-                    ),
-                signatureType = signatureType,
-                signatureColor = signatureColor,
-                signatureScale = signatureScale,
-                contentColor = contentColor,
-                extSettings = extSettings,
-            )
-        }
-        if (removable) {
-            val removeDrag = remember(animationScope) {
-                DampedDragAnimation(
-                    animationScope = animationScope,
-                    initialValue = 0f,
-                    valueRange = -1f..1f,
-                    visibilityThreshold = .001f,
-                    initialScale = 1f,
-                    pressedScale = 1.08f,
-                    onDragStopped = { animateToValue(0f) },
-                    onDrag = { size, amount ->
-                        updateValue((targetValue + amount.x / size.width.coerceAtLeast(1)).coerceIn(-1f, 1f))
-                    },
+                LockscreenTallWidgetPreview(
+                    tall,
+                    contentColor,
+                    Modifier.matchParentSize().padding(horizontal = backgroundShape.contentInsetDp(item.wide).dp),
+                )
+            } else {
+                LockscreenWidgetPreviewContent(
+                    item = item,
+                    modifier = contentModifier,
+                    signatureType = signatureType,
+                    signatureColor = signatureColor,
+                    signatureScale = signatureScale,
+                    signatureVersion = signatureVersion,
+                    contentColor = contentColor,
+                    extSettings = extSettings,
                 )
             }
-            val removeHighlight = remember(animationScope) {
-                InteractiveHighlight(animationScope) { size, offset ->
-                    androidx.compose.ui.geometry.Offset(offset.x.coerceIn(0f, size.width), offset.y.coerceIn(0f, size.height))
-                }
-            }
+        }
+        if (removable) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .offset(6.dp, (-6).dp)
                     .size(24.dp)
                     .clip(CircleShape)
-                    .then(removeHighlight.gestureModifier)
-                    .then(removeDrag.modifier)
-                    .then(
-                        if (backdrop != null) {
-                            Modifier.drawBackdrop(
-                                backdrop = backdrop,
-                                shape = { CircleShape },
-                                effects = {
-                                    vibrancy()
-                                    blur(3.dp.toPx())
-                                    lens(
-                                        6.dp.toPx() + removeDrag.pressProgress * 7.dp.toPx(),
-                                        12.dp.toPx() + removeDrag.pressProgress * 8.dp.toPx(),
-                                        chromaticAberration = true,
-                                    )
-                                },
-                                highlight = { Highlight.Default.copy(alpha = .65f + removeDrag.pressProgress * .3f) },
-                                layerBlock = {
-                                    scaleX = removeDrag.scaleX
-                                    scaleY = removeDrag.scaleY
-                                },
-                                onDrawSurface = { drawCircle(ComposeColor.White.copy(alpha = 0.38f)) },
-                            ).then(removeHighlight.modifier)
-                        } else {
-                            Modifier.background(ComposeColor(0xBDE5E5E5))
-                        }
-                    )
+                    .background(ComposeColor.White.copy(alpha = 0.86f))
+                    .border(0.5.dp, ComposeColor.White, CircleShape)
                     .clickable { onRemove?.invoke() },
                 contentAlignment = Alignment.Center,
             ) {
@@ -14468,6 +15063,7 @@ private fun LockscreenWidgetPreviewContent(
     signatureType: Int = LOCKSCREEN_WIDGET_SIGNATURE_NONE,
     signatureColor: Int = 0xFFFFFFFF.toInt(),
     signatureScale: Int = 100,
+    signatureVersion: Long = 0L,
     contentColor: ComposeColor = ComposeColor.White,
     extSettings: LockscreenWidgetExtendedSettings = LockscreenWidgetExtendedSettings(),
 ) {
@@ -14536,6 +15132,7 @@ private fun LockscreenWidgetPreviewContent(
             type = signatureType,
             color = signatureColor,
             scale = signatureScale,
+            signatureVersion = signatureVersion,
             modifier = modifier,
             fallbackColor = textColor,
         )
@@ -14561,8 +15158,32 @@ private fun StepsWideWidgetPreview(modifier: Modifier, textColor: ComposeColor) 
         Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
             androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
                 val stroke = 5.dp.toPx()
-                drawArc(textColor.copy(alpha = .28f), -50f, 280f, false, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
-                drawArc(textColor, -50f, 280f * (7256f / 10000f), false, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                val diameter = (minOf(size.width, size.height) - stroke).coerceAtLeast(1f)
+                val left = (size.width - diameter) / 2f
+                val top = (size.height - diameter) / 2f
+                val arcSize = androidx.compose.ui.geometry.Size(diameter, diameter)
+                val arcStyle = androidx.compose.ui.graphics.drawscope.Stroke(
+                    width = stroke,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                )
+                drawArc(
+                    textColor.copy(alpha = .28f),
+                    -50f,
+                    280f,
+                    false,
+                    topLeft = androidx.compose.ui.geometry.Offset(left, top),
+                    size = arcSize,
+                    style = arcStyle,
+                )
+                drawArc(
+                    textColor,
+                    -50f,
+                    280f * (7256f / 10000f),
+                    false,
+                    topLeft = androidx.compose.ui.geometry.Offset(left, top),
+                    size = arcSize,
+                    style = arcStyle,
+                )
             }
             Image(
                 painter = painterResource(R.drawable.ic_widget_steps),
@@ -14601,6 +15222,7 @@ private fun LockscreenWidgetSignaturePreview(
     type: Int,
     color: Int,
     scale: Int,
+    signatureVersion: Long = 0L,
     modifier: Modifier = Modifier,
     fallbackColor: ComposeColor = ComposeColor.White,
 ) {
@@ -14611,16 +15233,21 @@ private fun LockscreenWidgetSignaturePreview(
         }
         return
     }
+    val drawable by produceState<Drawable?>(null, type, color, signatureVersion) {
+        value = withContext(Dispatchers.IO) {
+            LogoDrawableLoader.loadFile(context, lockscreenWidgetSignatureFile(context))?.mutate()?.apply {
+                if (type == LOCKSCREEN_WIDGET_SIGNATURE_VECTOR) {
+                    setColorFilter(color, PorterDuff.Mode.SRC_IN)
+                }
+            }
+        }
+    }
     AndroidView(
         factory = { viewContext ->
             ImageView(viewContext).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
         },
         update = { image ->
-            image.setImageDrawable(LogoDrawableLoader.loadFile(context, lockscreenWidgetSignatureFile(context))?.apply {
-                if (type == LOCKSCREEN_WIDGET_SIGNATURE_VECTOR) {
-                    setColorFilter(color, PorterDuff.Mode.SRC_IN)
-                }
-            })
+            image.setImageDrawable(drawable)
             image.imageTintList = null
             val factor = scale.coerceIn(25, 200) / 100f
             image.scaleX = factor
@@ -14667,24 +15294,26 @@ private fun StatusBarIconsLeftDialog(
         4 to tr("\u58f0\u97f3\u60c5\u666f", "\u58f0\u97f3\u60c5\u666f"),
         8 to tr("\u52ff\u6270\u6a21\u5f0f", "\u52ff\u6270\u6a21\u5f0f"),
     )
-    WindowDialog(show = show, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(tr("\u9009\u62e9\u8981\u5de6\u79fb\u7684\u72b6\u6001\u680f\u56fe\u6807", "\u9009\u62e9\u8981\u5de6\u79fb\u7684\u72b6\u6001\u680f\u56fe\u6807"), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            items.forEach { (bit, title) ->
-                val toggle = { selected = if (selected and bit != 0) selected and bit.inv() else selected or bit }
-                Row(Modifier.fillMaxWidth().clickable(onClick = toggle).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(state = if (selected and bit != 0) ToggleableState.On else ToggleableState.Off, onClick = toggle, colors = CheckboxDefaults.checkboxColors(uncheckedForegroundColor = ComposeColor(0x808F8F8F)))
-                    Text(title, style = MiuixTheme.textStyles.body1, modifier = Modifier.padding(start = 10.dp))
+    AppMochiSheet(show = show, onDismissRequest = onDismiss) {
+        AppMochiSheetHeader(
+            title = tr("\u9009\u62e9\u8981\u5de6\u79fb\u7684\u72b6\u6001\u680f\u56fe\u6807", "\u9009\u62e9\u8981\u5de6\u79fb\u7684\u72b6\u6001\u680f\u56fe\u6807"),
+            onClose = onDismiss,
+            onConfirm = { onApply(selected) },
+            confirmLabel = tr("\u5e94\u7528", "\u5e94\u7528"),
+        )
+        AppMochiSheetContent {
+            AppSheetListCard {
+                items.forEach { (bit, title) ->
+                    MochiSheetListRow(
+                        title = title,
+                        checked = selected and bit != 0,
+                        onClick = { selected = if (selected and bit != 0) selected and bit.inv() else selected or bit },
+                    )
                 }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onDismiss, Modifier.weight(1f)) { Text(tr("\u53d6\u6d88", "\u53d6\u6d88")) }
-                GlassDialogButton({ onApply(selected) }, Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("\u5e94\u7528", "\u5e94\u7528")) }
             }
         }
     }
-    }
+}
 
 @Composable
 private fun LockScreenBottomTextDialog(
@@ -14699,26 +15328,22 @@ private fun LockScreenBottomTextDialog(
         LOCKSCREEN_TEXT_DND to tr("\u52ff\u6270", "\u52ff\u6270"),
         LOCKSCREEN_TEXT_NOTIFICATIONS to tr("X\u4e2a\u901a\u77e5", "X\u4e2a\u901a\u77e5"),
     )
-    WindowDialog(show = show, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(tr("\u9009\u62e9\u8981\u9690\u85cf\u7684\u9501\u5c4f\u5e95\u90e8\u6587\u672c", "\u9009\u62e9\u8981\u9690\u85cf\u7684\u9501\u5c4f\u5e95\u90e8\u6587\u672c"), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            items.forEach { (bit, title) ->
-                val toggle = { selected = if (selected and bit != 0) selected and bit.inv() else selected or bit }
-                Row(Modifier.fillMaxWidth().clickable(onClick = toggle).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        state = if (selected and bit != 0) ToggleableState.On else ToggleableState.Off,
-                        onClick = toggle,
-                        colors = CheckboxDefaults.checkboxColors(
-                            uncheckedForegroundColor = ComposeColor(0x808F8F8F),
-                        ),
+    AppMochiSheet(show = show, onDismissRequest = onDismiss) {
+        AppMochiSheetHeader(
+            title = tr("\u9009\u62e9\u8981\u9690\u85cf\u7684\u9501\u5c4f\u5e95\u90e8\u6587\u672c", "\u9009\u62e9\u8981\u9690\u85cf\u7684\u9501\u5c4f\u5e95\u90e8\u6587\u672c"),
+            onClose = onDismiss,
+            onConfirm = { onApply(selected) },
+            confirmLabel = tr("\u5e94\u7528", "\u5e94\u7528"),
+        )
+        AppMochiSheetContent {
+            AppSheetListCard {
+                items.forEach { (bit, title) ->
+                    MochiSheetListRow(
+                        title = title,
+                        checked = selected and bit != 0,
+                        onClick = { selected = if (selected and bit != 0) selected and bit.inv() else selected or bit },
                     )
-                    Text(title, style = MiuixTheme.textStyles.body1, modifier = Modifier.padding(start = 10.dp))
                 }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onDismiss, Modifier.weight(1f)) { Text(tr("\u53d6\u6d88", "\u53d6\u6d88")) }
-                GlassDialogButton({ onApply(selected) }, Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("\u5e94\u7528", "\u5e94\u7528")) }
             }
         }
     }
@@ -14827,15 +15452,14 @@ private fun ShortcutBackgroundColorDialog(
     onConfirm: (Int) -> Unit,
 ) {
     var draftColor by remember(show, initialColor) { mutableIntStateOf(initialColor) }
-    WindowDialog(show = show, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                tr("\u9009\u62e9\u80cc\u666f\u989c\u8272", "\u9009\u62e9\u80cc\u666f\u989c\u8272"),
-                modifier = Modifier.fillMaxWidth(),
-                style = MiuixTheme.textStyles.title3,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Start,
-            )
+    AppMochiSheet(show = show, onDismissRequest = onDismiss) {
+        AppMochiSheetHeader(
+            title = tr("\u9009\u62e9\u80cc\u666f\u989c\u8272", "\u9009\u62e9\u80cc\u666f\u989c\u8272"),
+            onClose = onDismiss,
+            onConfirm = { onConfirm(draftColor) },
+            confirmLabel = tr("\u786e\u5b9a", "\u786e\u5b9a"),
+        )
+        AppMochiSheetContent {
             ColorPalette(
                 color = ComposeColor(draftColor or 0xFF000000.toInt()),
                 onColorChanged = { selected ->
@@ -14843,17 +15467,6 @@ private fun ShortcutBackgroundColorDialog(
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                GlassDialogButton(onDismiss, Modifier.weight(1f)) { Text(tr("\u53d6\u6d88", "\u53d6\u6d88")) }
-                GlassDialogButton(
-                    onClick = { onConfirm(draftColor) },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                ) { Text(tr("\u786e\u5b9a", "\u786e\u5b9a")) }
-            }
         }
     }
 }
@@ -14882,15 +15495,24 @@ private fun ThemeSeedColorPreference(
         )
     }
     var draftColor by remember(showPicker, color) { mutableIntStateOf(color) }
-    WindowDialog(
+    val closePicker = {
+        showPicker = false
+        onDismissPreview()
+    }
+    AppMochiSheet(
         show = showPicker,
-        onDismissRequest = {
-            showPicker = false
-            onDismissPreview()
-        },
+        onDismissRequest = closePicker,
     ) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(title, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
+        AppMochiSheetHeader(
+            title = title,
+            onClose = closePicker,
+            onConfirm = {
+                onColorChange(draftColor)
+                closePicker()
+            },
+            confirmLabel = tr("确定", "确定"),
+        )
+        AppMochiSheetContent {
             ColorPalette(
                 color = ComposeColor(draftColor or 0xFF000000.toInt()),
                 onColorChanged = { selected ->
@@ -14899,24 +15521,6 @@ private fun ThemeSeedColorPreference(
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(
-                    onClick = {
-                        showPicker = false
-                        onDismissPreview()
-                    },
-                    modifier = Modifier.weight(1f),
-                ) { Text(tr("取消", "取消")) }
-                GlassDialogButton(
-                    onClick = {
-                        onColorChange(draftColor)
-                        showPicker = false
-                        onDismissPreview()
-                    },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                ) { Text(tr("确定", "确定")) }
-            }
         }
     }
 }
@@ -14929,14 +15533,14 @@ private fun LockscreenWidgetSignatureColorDialog(
     onConfirm: (Int) -> Unit,
 ) {
     var draftColor by remember(show, initialColor) { mutableIntStateOf(initialColor) }
-    WindowDialog(show = show, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                tr("选择签名颜色", "选择签名颜色"),
-                modifier = Modifier.fillMaxWidth(),
-                style = MiuixTheme.textStyles.title3,
-                fontWeight = FontWeight.Bold,
-            )
+    AppMochiSheet(show = show, onDismissRequest = onDismiss) {
+        AppMochiSheetHeader(
+            title = tr("选择签名颜色", "选择签名颜色"),
+            onClose = onDismiss,
+            onConfirm = { onConfirm(draftColor) },
+            confirmLabel = tr("确定", "确定"),
+        )
+        AppMochiSheetContent {
             ColorPalette(
                 color = ComposeColor(draftColor or 0xFF000000.toInt()),
                 onColorChanged = { selected ->
@@ -14944,17 +15548,6 @@ private fun LockscreenWidgetSignatureColorDialog(
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                GlassDialogButton(onDismiss, Modifier.weight(1f)) { Text(tr("取消", "取消")) }
-                GlassDialogButton(
-                    onClick = { onConfirm(draftColor) },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                ) { Text(tr("确定", "确定")) }
-            }
         }
     }
 }
@@ -14967,7 +15560,7 @@ private fun Camera(openPage: (PageId) -> Unit, back: () -> Unit) = AppPage(
 ) { p, scroll ->
     AppList(p, scroll, 28) {
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                 SharedViewArrowPreference(
                     title = tr("cameraSectionTitle", "相机"),
                     onClick = { openPage(PageId.CAMERA_MAIN) },
@@ -14987,12 +15580,28 @@ private fun CameraSectionPage(section: PageId, c: CameraSettings, update: ((Came
     back,
     restartScopes = setOf(ScopeApplication.CAMERA, ScopeApplication.GALLERY, ScopeApplication.MEDIA_EDITOR),
 ) { p, scroll ->
+    val context = LocalContext.current
+    var showCameraVersionNotice by remember { mutableStateOf(false) }
     var showWatermarkModelDialog by remember { mutableStateOf(false) }
     var showCustomFocalLengthsDialog by remember { mutableStateOf(false) }
     var showWatermarkSuffixDialog by remember { mutableStateOf(false) }
+    CameraVersionNoticeDialog(
+        show = showCameraVersionNotice,
+        onDismiss = { showCameraVersionNotice = false },
+    )
     AppList(p, scroll, 28) {
-        if (section == PageId.CAMERA_MAIN) item { Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
-        SwitchPreference(title = tr("\u542f\u7528\u76f8\u673a\u6a21\u5757", "\u542f\u7528\u76f8\u673a\u6a21\u5757"), checked = c.masterEnabled, onCheckedChange = { v -> update { it.copy(masterEnabled = v) } })
+        if (section == PageId.CAMERA_MAIN) item { Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
+        SwitchPreference(
+            title = tr("\u542f\u7528\u76f8\u673a\u6a21\u5757", "\u542f\u7528\u76f8\u673a\u6a21\u5757"),
+            checked = c.masterEnabled,
+            onCheckedChange = { v ->
+                if (v && !CameraVersionCompatibility.isSupported(context)) {
+                    showCameraVersionNotice = true
+                } else {
+                    update { it.copy(masterEnabled = v) }
+                }
+            },
+        )
         AnimatedVisibility(
             visible = c.masterEnabled,
             enter = expandVertically(tween(220)) + fadeIn(tween(180)),
@@ -15007,6 +15616,10 @@ private fun CameraSectionPage(section: PageId, c: CameraSettings, update: ((Came
             checked = c.allXiaomi18Features,
             enabled = c.masterEnabled,
             onCheckedChange = { value -> update { it.copy(allXiaomi18Features = value) } },
+        )
+        SharedViewArrowPreference(
+            title = legendaryImageTitle(c.leicaUi),
+            onClick = { openPage(PageId.CAMERA_LEGENDARY_IMAGE) },
         )
         SharedViewArrowPreference(
             title = tr("camera_custom_watermark_model", "自定义相机水印机型"),
@@ -15071,7 +15684,7 @@ private fun CameraSectionPage(section: PageId, c: CameraSettings, update: ((Came
         }
         }
     } }
-        if (section == PageId.CAMERA_GALLERY_EDITOR) item { Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+        if (section == PageId.CAMERA_GALLERY_EDITOR) item { Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
             SwitchPreference(title = tr("相册编辑全部水印", "相册编辑全部水印"), checked = c.galleryAllWatermarks, onCheckedChange = { v -> update { it.copy(galleryAllWatermarks = v) } })
             SwitchPreference(title = tr("media_editor_all_filters", "解锁相册编辑滤镜"), checked = c.mediaEditorAllFilters, onCheckedChange = { v -> update { it.copy(mediaEditorAllFilters = v) } })
             SwitchPreference(title = tr("media_editor_ai_and_palette", "解锁相册编辑 AI 功能与调色盘"), checked = c.galleryPaletteUnlocked, onCheckedChange = { v -> update { it.copy(galleryPaletteUnlocked = v) } })
@@ -15087,45 +15700,69 @@ private fun CameraSectionPage(section: PageId, c: CameraSettings, update: ((Came
             )
         } }
     }
-    WindowDialog(show = showWatermarkModelDialog, onDismissRequest = { showWatermarkModelDialog = false }) {
-        val previous = resolveCameraWatermarkIdentity(c.watermark.brand, c.customWatermarkModel, cameraSystemMarketName(), android.os.Build.BRAND)
-        var draftBrand by remember(showWatermarkModelDialog, c.watermark.brand) { mutableStateOf(if (c.customWatermarkModel.isBlank() && c.watermark.brand.isBlank()) "" else previous.brand) }
-        var draft by remember(showWatermarkModelDialog, c.customWatermarkModel) { mutableStateOf(if (c.customWatermarkModel.isBlank()) "" else previous.model) }
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(tr("camera_custom_watermark_model", "自定义相机水印机型"), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            TextField(value = draftBrand, onValueChange = { draftBrand = it.take(32) },
-                label = tr("camera_watermark_brand", "品牌"), useLabelAsPlaceholder = true, singleLine = true, modifier = Modifier.fillMaxWidth())
-            TextField(value = draft, onValueChange = { draft = it.take(64) },
-                label = tr("camera_watermark_model", "机型"), useLabelAsPlaceholder = true, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Text(tr("camera_watermark_identity_hint", "留空使用系统品牌与机型。机型中重复的品牌会自动去除。"), style = MiuixTheme.textStyles.body2)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onClick = { showWatermarkModelDialog = false }, modifier = Modifier.weight(1f)) { Text(tr("取消", "取消")) }
-                GlassDialogButton(onClick = { update {
-                    val identity = resolveCameraWatermarkIdentity(draftBrand, draft, cameraSystemMarketName(), android.os.Build.BRAND)
-                    it.copy(customWatermarkModel = if (draft.isBlank()) "" else identity.model,
-                        watermark = it.watermark.copy(brand = draftBrand.trim().ifBlank {
-                            if (Regex("^(Xiaomi|REDMI|POCO)\\s+", RegexOption.IGNORE_CASE).containsMatchIn(draft.trim())) identity.brand else ""
-                        }))
-                }; showWatermarkModelDialog = false }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("保存", "保存")) }
+    val previousWatermark = resolveCameraWatermarkIdentity(c.watermark.brand, c.customWatermarkModel, cameraSystemMarketName(), android.os.Build.BRAND)
+    var draftBrand by remember(showWatermarkModelDialog, c.watermark.brand) { mutableStateOf(if (c.customWatermarkModel.isBlank() && c.watermark.brand.isBlank()) "" else previousWatermark.brand) }
+    var draftModel by remember(showWatermarkModelDialog, c.customWatermarkModel) { mutableStateOf(if (c.customWatermarkModel.isBlank()) "" else previousWatermark.model) }
+    AppInputSheet(
+        show = showWatermarkModelDialog,
+        title = tr("camera_custom_watermark_model", "自定义相机水印机型"),
+        summary = tr("camera_watermark_identity_hint", "留空使用系统品牌与机型。机型中重复的品牌会自动去除。"),
+        onDismissRequest = { showWatermarkModelDialog = false },
+        onConfirm = {
+            update {
+                val identity = resolveCameraWatermarkIdentity(draftBrand, draftModel, cameraSystemMarketName(), android.os.Build.BRAND)
+                it.copy(
+                    customWatermarkModel = if (draftModel.isBlank()) "" else identity.model,
+                    watermark = it.watermark.copy(
+                        brand = draftBrand.trim().ifBlank {
+                            if (Regex("^(Xiaomi|REDMI|POCO)\\s+", RegexOption.IGNORE_CASE).containsMatchIn(draftModel.trim())) identity.brand else ""
+                        },
+                    ),
+                )
             }
-        }
+            showWatermarkModelDialog = false
+        },
+        confirmLabel = tr("保存", "保存"),
+    ) {
+        MochiFormField(
+            value = draftBrand,
+            onValueChange = { draftBrand = it.take(32) },
+            label = tr("camera_watermark_brand", "品牌"),
+            useLabelAsPlaceholder = true,
+            singleLine = true,
+        )
+        MochiFormField(
+            value = draftModel,
+            onValueChange = { draftModel = it.take(64) },
+            label = tr("camera_watermark_model", "机型"),
+            useLabelAsPlaceholder = true,
+            singleLine = true,
+        )
     }
     SelectionCheckboxDialog(show = showWatermarkSuffixDialog, mask = c.watermark.suffixes,
         title = tr("camera_watermark_suffixes", "水印特殊后缀"), items = cameraWatermarkSuffixItems(),
         onDismiss = { showWatermarkSuffixDialog = false }, onApply = { mask ->
             update { it.copy(watermark = it.watermark.copy(suffixes = mask)) }; showWatermarkSuffixDialog = false
         })
-    WindowDialog(show = showCustomFocalLengthsDialog, onDismissRequest = { showCustomFocalLengthsDialog = false }) {
-        var draft by remember(showCustomFocalLengthsDialog, c.customFocalLengths) { mutableStateOf(c.customFocalLengths) }
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(tr("camera_custom_focal_lengths", "自定义焦段档位"), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            Text(tr("camera_focal_lengths_hint", "输入逗号分隔的倍率，例如 0.7,1,2,5,10。"), style = MiuixTheme.textStyles.body2)
-            TextField(value = draft, onValueChange = { draft = it.take(160) }, label = tr("camera_focal_lengths_example", "例如 0.7,1,2,5,10"), useLabelAsPlaceholder = true, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onClick = { showCustomFocalLengthsDialog = false }, modifier = Modifier.weight(1f)) { Text(tr("取消", "取消")) }
-                GlassDialogButton(onClick = { update { it.copy(customFocalLengths = draft.trim(), focalLengthSource = 2) }; showCustomFocalLengthsDialog = false }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("保存", "保存")) }
-            }
-        }
+    var draftFocalLengths by remember(showCustomFocalLengthsDialog, c.customFocalLengths) { mutableStateOf(c.customFocalLengths) }
+    AppInputSheet(
+        show = showCustomFocalLengthsDialog,
+        title = tr("camera_custom_focal_lengths", "自定义焦段档位"),
+        summary = tr("camera_focal_lengths_hint", "输入逗号分隔的倍率，例如 0.7,1,2,5,10。"),
+        onDismissRequest = { showCustomFocalLengthsDialog = false },
+        onConfirm = {
+            update { it.copy(customFocalLengths = draftFocalLengths.trim(), focalLengthSource = 2) }
+            showCustomFocalLengthsDialog = false
+        },
+        confirmLabel = tr("保存", "保存"),
+    ) {
+        MochiFormField(
+            value = draftFocalLengths,
+            onValueChange = { draftFocalLengths = it.take(160) },
+            label = tr("camera_focal_lengths_example", "例如 0.7,1,2,5,10"),
+            useLabelAsPlaceholder = true,
+            singleLine = true,
+        )
     }
 }
 
@@ -15467,48 +16104,39 @@ private fun SliderValueDialog(
         enteredValue >= valueRange.start &&
         enteredValue <= valueRange.endInclusive
 
-    WindowDialog(
+    AppInputSheet(
         show = true,
+        title = tr("数值调整", "数值调整"),
+        summary = sliderTitle,
         onDismissRequest = onDismiss,
-        imeBottomSafetyFraction = .175f,
+        onConfirm = { onSave(normalizeSliderValue(enteredValue!!, valueRange, steps)) },
+        confirmEnabled = canSave,
+        confirmLabel = tr("保存", "保存"),
     ) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(tr("数值调整", "数值调整"), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            Text(sliderTitle, style = MiuixTheme.textStyles.body2)
-            TextField(
-                value = draft,
-                onValueChange = { draft = it },
-                label = sliderTitle,
-                useLabelAsPlaceholder = true,
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Decimal,
-                    imeAction = ImeAction.Done,
-                ),
-                keyboardActions = KeyboardActions(
-                    onDone = {
-                        if (canSave) {
-                            onSave(normalizeSliderValue(enteredValue!!, valueRange, steps))
-                            onDismiss()
-                        }
-                    },
-                ),
-                cornerRadius = 999.dp,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            GlassDialogButton(
+        MochiFormField(
+            value = draft,
+            onValueChange = { draft = it },
+            label = sliderTitle,
+            useLabelAsPlaceholder = true,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Decimal,
+                imeAction = ImeAction.Done,
+            ),
+            keyboardActions = KeyboardActions(
+                onDone = {
+                    if (canSave) {
+                        onSave(normalizeSliderValue(enteredValue!!, valueRange, steps))
+                        onDismiss()
+                    }
+                },
+            ),
+        )
+        AppSheetListCard {
+            MochiSheetListRow(
+                title = tr("恢复默认数值", "恢复默认数值"),
                 onClick = { draft = formatSliderInput(defaultValue.coerceIn(valueRange.start, valueRange.endInclusive)) },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(tr("恢复默认数值", "恢复默认数值")) }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onDismiss, Modifier.weight(1f)) { Text(tr("取消", "取消")) }
-                GlassDialogButton(
-                    onClick = { onSave(normalizeSliderValue(enteredValue!!, valueRange, steps)) },
-                    enabled = canSave,
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                ) { Text(tr("保存", "保存")) }
-            }
+            )
         }
     }
 }
@@ -15715,26 +16343,13 @@ private fun UpdateAvailableDialog(
     onDismiss: () -> Unit,
     onViewUpdate: () -> Unit,
 ) {
-    WindowDialog(show = show, onDismissRequest = onDismiss) {
-        Text(
-            tr("检测到新版本", "检测到新版本"),
-            style = MiuixTheme.textStyles.title3,
-            fontWeight = FontWeight.Bold,
-        )
-        Text(
-            "${tr("当前版本", "当前版本")}：$currentVersion",
-            style = MiuixTheme.textStyles.body2,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            modifier = Modifier.padding(top = 12.dp),
-        )
-        Text(
-            "${tr("最新版本", "最新版本")}：$latestVersion",
-            style = MiuixTheme.textStyles.body2,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            modifier = Modifier.padding(top = 4.dp),
-        )
-        Spacer(Modifier.height(20.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    WindowDialog(
+        show = show,
+        title = tr("检测到新版本", "检测到新版本"),
+        summary = "${tr("当前版本", "当前版本")}：$currentVersion\n${tr("最新版本", "最新版本")}：$latestVersion",
+        onDismissRequest = onDismiss,
+    ) {
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             GlassDialogButton(onDismiss, Modifier.weight(1f)) { Text(tr("取消", "取消")) }
             GlassDialogButton(
                 onClick = onViewUpdate,
@@ -15852,7 +16467,7 @@ private fun SoftwareUpdate(openPage: (PageId) -> Unit, back: () -> Unit) {
     AppPage(tr("软件更新", "软件更新"), back) { padding, scroll ->
         AppList(padding, scroll, 28) {
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     OverlayDropdownPreference(
                         title = tr("更新通道", "更新通道"),
                         items = listOf(tr("GitHub", "GitHub"), tr("Gitee", "Gitee")),
@@ -15874,7 +16489,7 @@ private fun SoftwareUpdate(openPage: (PageId) -> Unit, back: () -> Unit) {
                 }
             }
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 11.4.dp)) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 11.4.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(
@@ -16026,7 +16641,7 @@ internal fun UpdateToolbarButton(
             shading = false,
             fallback = Modifier.clip(glassShape).background(tint, glassShape),
         )
-    } else if (backdrop != null) Modifier.drawBackdrop(
+    } else if (backdrop != null) Modifier.drawAppGlassBackdrop(
         backdrop = backdrop,
         shape = { shape },
         effects = { vibrancy(); if (blurRadius > 0.dp) blur(blurRadius.toPx()); toolbarGlassLens(drag.pressProgress) },
@@ -16136,7 +16751,7 @@ private fun UpdateLog(back: () -> Unit) {
     AppPage(tr("更新日志", "更新日志"), back) { padding, scroll ->
         AppList(padding, scroll, 28) {
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(16.dp)) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(16.dp)) {
                     Text(note?.let(::markdownAnnotatedString) ?: AnnotatedString(tr("加载中......", "加载中......")), style = MiuixTheme.textStyles.body2)
                 }
             }
@@ -16216,7 +16831,7 @@ private fun About(back: () -> Unit, openPage: (PageId) -> Unit, monetEnabled: Bo
             )
         }
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, colors = aboutCardColors()) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, colors = aboutCardColors()) {
                 Row(Modifier.fillMaxWidth().clickable { openUrl(context, "https://coldp.github.io/OfficialSite") }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Image(painterResource(R.drawable.btm_m_avatar), "btm_m", Modifier.size(52.dp).clip(androidx.compose.foundation.shape.CircleShape), contentScale = ContentScale.Crop)
                     Column(Modifier.padding(start = 14.dp).weight(1f)) {
@@ -16228,7 +16843,7 @@ private fun About(back: () -> Unit, openPage: (PageId) -> Unit, monetEnabled: Bo
             }
         }
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, colors = aboutCardColors()) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, colors = aboutCardColors()) {
                 Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                     DeviceInfoItem(marketName, tr("设备型号", "设备型号"))
                     DeviceInfoItem(androidVersion, tr("Android 版本", "Android 版本"))
@@ -16238,7 +16853,7 @@ private fun About(back: () -> Unit, openPage: (PageId) -> Unit, monetEnabled: Bo
             }
         }
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, colors = aboutCardColors()) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, colors = aboutCardColors()) {
                 SharedViewArrowPreference(title = tr("license", "LICENSE"), summary = tr("project_license_name", "AGPL-3.0（组合分发）"), onClick = { openPage(PageId.LICENSE) })
                 SharedViewArrowPreference(title = tr("githubRepository", "GitHub Repository"), summary = "github.com/ColdP/HyperChanger", onClick = { openUrl(context, "https://github.com/ColdP/HyperChanger") })
                 SharedViewArrowPreference(title = tr("telegramGroup", "Telegram 群组"), summary = "t.me/HyperChanger", onClick = { openUrl(context, "https://t.me/HyperChanger") })
@@ -16246,7 +16861,7 @@ private fun About(back: () -> Unit, openPage: (PageId) -> Unit, monetEnabled: Bo
             }
         }
         item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, colors = aboutCardColors()) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, colors = aboutCardColors()) {
                 SharedViewArrowPreference(title = tr("用户协议", "用户协议"), onClick = { openPage(PageId.LEGAL_USER_AGREEMENT) })
                 SharedViewArrowPreference(title = tr("免责声明", "免责声明"), onClick = { openPage(PageId.LEGAL_DISCLAIMER) })
                 SharedViewArrowPreference(title = tr("隐私政策", "隐私政策"), onClick = { openPage(PageId.LEGAL_PRIVACY) })
@@ -16270,11 +16885,14 @@ private fun About(back: () -> Unit, openPage: (PageId) -> Unit, monetEnabled: Bo
 
 @Composable
 private fun OsWarningDialog(show: Boolean, version: String, captcha: String, captchaInput: String, disclaimerRead: Boolean, preview: Boolean, onCaptchaInput: (String) -> Unit, onDisclaimer: () -> Unit, onConfirm: () -> Unit, onExit: () -> Unit) {
-    WindowDialog(show = show, onDismissRequest = {}) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("检测到当前系统版本为非 HyperOS 4", style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            Text("当前版本：${version.ifBlank { "未知" }}。本模块专为 HyperOS 4 设计，在其它系统版本上可能出现兼容性问题。请先阅读免责声明并确认理解后继续使用。", style = MiuixTheme.textStyles.body1)
-            Text("免责声明（点击阅读）", color = ComposeColor(0xFF1976D2), modifier = Modifier.clickable(onClick = onDisclaimer), style = MiuixTheme.textStyles.body1)
+    WindowDialog(
+        show = show,
+        title = "检测到当前系统版本为非 HyperOS 4",
+        summary = "当前版本：${version.ifBlank { "未知" }}。本模块专为 HyperOS 4 设计，在其它系统版本上可能出现兼容性问题。请先阅读免责声明并确认理解后继续使用。",
+        onDismissRequest = {},
+    ) {
+        Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("免责声明（点击阅读）", color = ComposeColor(0xFF1976D2), modifier = Modifier.padding(horizontal = DialogTextHorizontalInset).clickable(onClick = onDisclaimer), style = MiuixTheme.textStyles.body1)
             TextField(value = captchaInput, onValueChange = onCaptchaInput, label = "动态验证码", useLabelAsPlaceholder = true, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done), cornerRadius = 999.dp, modifier = Modifier.fillMaxWidth())
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GlassDialogButton(onClick = onConfirm, modifier = Modifier.weight(1f), enabled = disclaimerRead && captchaInput == captcha, colors = ButtonDefaults.buttonColorsPrimary()) { Text("确认") }
@@ -16286,12 +16904,13 @@ private fun OsWarningDialog(show: Boolean, version: String, captcha: String, cap
 
 @Composable
 private fun OsMissingDialog(show: Boolean, seconds: Int, preview: Boolean, onExit: () -> Unit) {
-    WindowDialog(show = show, onDismissRequest = {}) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("检测到当前系统并非 HyperOS", style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            Text("未读取到 ro.mi.os.version.code，系统环境可能存在重大差异。为避免不可预期的问题，HyperChanger 将退出。", style = MiuixTheme.textStyles.body1)
-            GlassDialogButton(onClick = onExit, modifier = Modifier.fillMaxWidth()) { Text(if (preview) "退出" else "退出（${seconds.coerceAtLeast(0)}s）", color = ComposeColor(0xFFD32F2F)) }
-        }
+    WindowDialog(
+        show = show,
+        title = "检测到当前系统并非 HyperOS",
+        summary = "未读取到 ro.mi.os.version.code，系统环境可能存在重大差异。为避免不可预期的问题，HyperChanger 将退出。",
+        onDismissRequest = {},
+    ) {
+        GlassDialogButton(onClick = onExit, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) { Text(if (preview) "退出" else "退出（${seconds.coerceAtLeast(0)}s）", color = ComposeColor(0xFFD32F2F)) }
     }
 }
 
@@ -16431,7 +17050,7 @@ private fun Contributors(back: () -> Unit) {
                         Text(tr("contributors_loading", "正在加载贡献者"), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     }
                     result!!.error -> item {
-                        Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(16.dp)) {
+                        Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(16.dp)) {
                             Text(tr("contributors_load_failed", "无法加载贡献者列表"), style = MiuixTheme.textStyles.body1)
                             Button(onClick = { reloadToken++ }, modifier = Modifier.padding(top = 12.dp), colors = ButtonDefaults.buttonColorsPrimary()) {
                                 Text(tr("retry", "重试"))
@@ -16508,13 +17127,13 @@ private fun OpenSource(back: () -> Unit) = AppPage(tr("\u5f00\u6e90\u4ee3\u7801\
     val context = LocalContext.current
     val projects = openProjects()
     AppList(padding, scroll, 28) {
-        item { Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(16.dp)) { Text(tr("HyperChanger \u4f7f\u7528\u4e86\u4ee5\u4e0b\u5f00\u6e90\u9879\u76ee\u3002\u611f\u8c22\u6240\u6709\u9879\u76ee\u4f5c\u8005\u4e0e\u8d21\u732e\u8005\u3002", "HyperChanger \u4f7f\u7528\u4e86\u4ee5\u4e0b\u5f00\u6e90\u9879\u76ee\u3002\u611f\u8c22\u6240\u6709\u9879\u76ee\u4f5c\u8005\u4e0e\u8d21\u732e\u8005\u3002"), style = MiuixTheme.textStyles.body1) } }
+        item { Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(16.dp)) { Text(tr("HyperChanger \u4f7f\u7528\u4e86\u4ee5\u4e0b\u5f00\u6e90\u9879\u76ee\u3002\u611f\u8c22\u6240\u6709\u9879\u76ee\u4f5c\u8005\u4e0e\u8d21\u732e\u8005\u3002", "HyperChanger \u4f7f\u7528\u4e86\u4ee5\u4e0b\u5f00\u6e90\u9879\u76ee\u3002\u611f\u8c22\u6240\u6709\u9879\u76ee\u4f5c\u8005\u4e0e\u8d21\u732e\u8005\u3002"), style = MiuixTheme.textStyles.body1) } }
         item { SmallTitle(tr("\u754c\u9762\u3001\u529f\u80fd\u4e0e\u5e73\u53f0", "\u754c\u9762\u3001\u529f\u80fd\u4e0e\u5e73\u53f0"), insideMargin = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp)) }
         items(projects.size) { i ->
             val item = projects[i]
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 22.5.dp,
+                cornerRadius = 26.dp,
                 insideMargin = PaddingValues(16.dp),
                 onClick = { openUrl(context, item.url) },
                 showIndication = true,
@@ -16574,9 +17193,14 @@ internal fun AppPage(
         LocalDialogBackdrop provides backdrop,
         LocalMiuixBackdrop provides progressiveBackdrop,
     ) {
+    val mochiActive = usesMochiGlass(followAppGlassMaterial = false)
     Box(Modifier.fillMaxSize().background(surface)) {
     pageBackground?.let {
-        Box(Modifier.fillMaxSize().layerBackdrop(backdrop).miuixLayerBackdrop(progressiveBackdrop)) { it() }
+        Box(
+            Modifier.fillMaxSize()
+                .then(if (mochiActive) Modifier.appMochiLayerBackdrop(backdrop) else Modifier.layerBackdrop(backdrop))
+                .miuixLayerBackdrop(progressiveBackdrop),
+        ) { it() }
     }
     Scaffold(
         modifier = Modifier.blur(coveredBlur),
@@ -16662,7 +17286,9 @@ internal fun AppPage(
             }
         }
     ) { padding ->
-        val contentModifier = Modifier.fillMaxSize().layerBackdrop(backdrop)
+        val contentModifier = Modifier.fillMaxSize()
+            .then(if (mochiActive) Modifier.appMochiLayerBackdrop(backdrop) else Modifier.layerBackdrop(backdrop))
+            .then(if (usesMochiGlass()) Modifier.graphicsLayer() else Modifier)
         Box(
             if (pageBackground == null) contentModifier.miuixLayerBackdrop(progressiveBackdrop) else contentModifier
         ) {
@@ -16715,7 +17341,7 @@ private fun License(back: () -> Unit) {
     AppPage(tr("license", "LICENSE"), back) { padding, scroll ->
         AppList(padding, scroll, 28) {
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(16.dp)) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(16.dp)) {
                     Text(tr("project_license_name", "AGPL-3.0（组合分发）"), style = MiuixTheme.textStyles.title3)
                     Text(
                         tr("project_license_scope", "本组合分发按 GNU Affero 通用公共许可证第 3 版提供。HyperChanger 原创代码保留 AGPL-3.0-or-later 授权；导入的新版 HyperMusicCover 为 AGPL-3.0-only，部分文件保留 Apache-2.0 或 GPL-3.0。请参阅 NOTICE 与下列许可原文，分发时提供对应源代码及修改说明。"),
@@ -16729,7 +17355,7 @@ private fun License(back: () -> Unit) {
                 }
             }
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(16.dp)) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(16.dp)) {
                     Text(licenseText, style = MiuixTheme.textStyles.body2)
                     Text(tr("hmcNotices", "HyperMusicCover 许可与修改说明"), style = MiuixTheme.textStyles.title3, modifier = Modifier.padding(top = 16.dp))
                     Text(upstreamNotices, style = MiuixTheme.textStyles.body2)
@@ -16843,7 +17469,7 @@ private fun LanguagePage(back: () -> Unit) {
                 }
             }
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
                     SmallTitle(tr("languageActions", "语言操作"), insideMargin = PaddingValues(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 4.dp))
                     SharedViewArrowPreference(title = tr("import", "导入..."), onClick = { importer.launch(arrayOf("application/json", "text/json", "text/plain")) })
                     SharedViewArrowPreference(title = tr("new", "新建"), summary = tr("newSummary", "根据 example.json 创建"), onClick = { editor = LanguagePack("New Language", "", exampleLanguageJson(context)) })
@@ -16857,29 +17483,35 @@ private fun LanguagePage(back: () -> Unit) {
         }
     }
     menuPack?.let { pack ->
-        WindowDialog(show = true, onDismissRequest = { menuPack = null }) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(pack.name, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-                Text(pack.creator.ifBlank { "btm_m" }, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        AppActionSheet(
+            show = true,
+            title = pack.name,
+            summary = pack.creator.ifBlank { "btm_m" },
+            onDismissRequest = { menuPack = null },
+            showCloseButton = true,
+        ) {
+            AppSheetListCard {
                 if (!pack.builtIn) {
-                    GlassDialogButton({ menuPack = null; editor = pack }, Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("edit", "编辑")) }
-                    GlassDialogButton({ menuPack = null; deleteConfirmationPack = pack }, Modifier.fillMaxWidth()) { Text(tr("删除", "删除"), color = ComposeColor(0xFFD32F2F)) }
+                    MochiSheetListRow(title = tr("edit", "编辑"), chevron = true, onClick = { menuPack = null; editor = pack })
                 }
-                GlassDialogButton({ showExport(pack) }, Modifier.fillMaxWidth()) { Text(tr("export", "导出")) }
-                GlassDialogButton({ menuPack = null }, Modifier.fillMaxWidth()) { Text(tr("cancel", "取消")) }
+                MochiSheetListRow(title = tr("export", "导出"), chevron = true, onClick = { showExport(pack) })
+                if (!pack.builtIn) {
+                    MochiSheetListRow(title = tr("删除", "删除"), destructive = true, onClick = { menuPack = null; deleteConfirmationPack = pack })
+                }
             }
         }
     }
     deleteConfirmationPack?.let { pack ->
-        WindowDialog(show = true, onDismissRequest = { deleteConfirmationPack = null }) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(tr("deleteLanguage", tr("删除语言？", "删除语言？")), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-                Text(tr("deleteLanguageSummary", tr("此语言包将被永久删除。", "此语言包将被永久删除。")), style = MiuixTheme.textStyles.body2)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GlassDialogButton({ deleteConfirmationPack = null }, Modifier.weight(1f)) { Text(tr("cancel", tr("取消", "取消"))) }
-                    GlassDialogButton({ deleteConfirmationPack = null; deletePack(pack) }, Modifier.weight(1f)) {
-                        Text(tr("删除", "删除"), color = ComposeColor(0xFFD32F2F))
-                    }
+        WindowDialog(
+            show = true,
+            title = tr("deleteLanguage", tr("删除语言？", "删除语言？")),
+            summary = tr("deleteLanguageSummary", tr("此语言包将被永久删除。", "此语言包将被永久删除。")),
+            onDismissRequest = { deleteConfirmationPack = null },
+        ) {
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassDialogButton({ deleteConfirmationPack = null }, Modifier.weight(1f)) { Text(tr("cancel", tr("取消", "取消"))) }
+                GlassDialogButton({ deleteConfirmationPack = null; deletePack(pack) }, Modifier.weight(1f)) {
+                    Text(tr("删除", "删除"), color = ComposeColor(0xFFD32F2F))
                 }
             }
         }
@@ -16890,9 +17522,9 @@ private fun LanguagePage(back: () -> Unit) {
 private fun LanguageCard(pack: LanguagePack, selected: Boolean, onSelect: () -> Unit, onLongPress: () -> Unit) {
     Card(
         Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(22.5.dp))
+            .clip(RoundedCornerShape(26.dp))
             .combinedClickable(onClick = onSelect, onLongClick = onLongPress),
-        cornerRadius = 22.5.dp,
+        cornerRadius = 26.dp,
         insideMargin = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -16951,18 +17583,19 @@ private fun LanguageEditor(pack: LanguagePack, onClose: () -> Unit, onSaved: (La
                     if (pack.creator.isNotBlank()) Text(pack.creator, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                 }
             }
-            item { Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(12.dp)) { TextField(value = text, onValueChange = { text = it; dirty = true }, modifier = Modifier.fillMaxWidth(), singleLine = false, label = tr("json", "JSON")) } }
+            item { Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(12.dp)) { TextField(value = text, onValueChange = { text = it; dirty = true }, modifier = Modifier.fillMaxWidth(), singleLine = false, label = tr("json", "JSON")) } }
         }
     }
     if (showDiscardDialog) {
-        WindowDialog(show = true, onDismissRequest = { showDiscardDialog = false }) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(tr("discardChanges", tr("放弃修改？", "放弃修改？")), style = MiuixTheme.textStyles.title3)
-                Text(tr("discardChangesSummary", tr("未保存的内容将丢失。", "未保存的内容将丢失。")), style = MiuixTheme.textStyles.body2)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GlassDialogButton({ showDiscardDialog = false }, Modifier.weight(1f)) { Text(tr("cancel", tr("取消", "取消"))) }
-                    GlassDialogButton({ showDiscardDialog = false; onClose() }, Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("discard", tr("放弃", "放弃"))) }
-                }
+        WindowDialog(
+            show = true,
+            title = tr("discardChanges", tr("放弃修改？", "放弃修改？")),
+            summary = tr("discardChangesSummary", tr("未保存的内容将丢失。", "未保存的内容将丢失。")),
+            onDismissRequest = { showDiscardDialog = false },
+        ) {
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassDialogButton({ showDiscardDialog = false }, Modifier.weight(1f)) { Text(tr("cancel", tr("取消", "取消"))) }
+                GlassDialogButton({ showDiscardDialog = false; onClose() }, Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("discard", tr("放弃", "放弃"))) }
             }
         }
     }
@@ -17006,7 +17639,7 @@ private fun GlassLyricFloatingToolbar(
             fallback = Modifier.clip(glassShape).background(fallbackFill, glassShape),
         )
     } else if (backdrop != null && isRuntimeShaderSupported()) {
-        Modifier.drawBackdrop(
+        Modifier.drawAppGlassBackdrop(
             backdrop = backdrop,
             shape = { shape },
             effects = {
@@ -17152,7 +17785,7 @@ private fun GlassToolbarIconButton(
         } else {
             Modifier
                 .graphicsLayer { alpha = glassAlpha }
-                .then(if (backdrop != null) Modifier.drawBackdrop(
+                .then(if (backdrop != null) Modifier.drawAppGlassBackdrop(
                     backdrop = backdrop,
                     shape = { CircleShape },
                     effects = {
@@ -17442,7 +18075,7 @@ private fun GlassRefreshButton(
         } else {
             Modifier
                 .graphicsLayer { alpha = glassAlpha }
-                .drawBackdrop(
+                .drawAppGlassBackdrop(
                     backdrop = backdrop,
                     shape = { CircleShape },
                     effects = {
@@ -17558,7 +18191,7 @@ internal fun GlassActionButton(
             fallback = Modifier.clip(circleGlassShape).background(tint, circleGlassShape),
         )
     } else if (backdrop != null) {
-        Modifier.drawBackdrop(
+        Modifier.drawAppGlassBackdrop(
             backdrop = backdrop,
             shape = { CircleShape },
             effects = {

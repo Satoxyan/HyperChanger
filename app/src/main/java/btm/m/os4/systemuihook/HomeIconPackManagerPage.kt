@@ -177,6 +177,12 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
         }
     }
 
+    val multiEntryPackages = remember(launchableApps) {
+        launchableApps.groupingBy { it.packageName }.eachCount()
+            .filterValues { it > 1 }
+            .keys
+    }
+
     val filteredItems = remember(filterMode, allItems, matchedItems, searchQuery) {
         val base = if (filterMode == 1) matchedItems else allItems
         val q = searchQuery.trim().lowercase(Locale.getDefault())
@@ -184,7 +190,8 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
         else base.filter { item ->
             item.drawableName.lowercase(Locale.getDefault()).contains(q) ||
                 item.matchedApp?.label?.lowercase(Locale.getDefault())?.contains(q) == true ||
-                item.matchedApp?.packageName?.lowercase(Locale.getDefault())?.contains(q) == true
+                item.matchedApp?.packageName?.lowercase(Locale.getDefault())?.contains(q) == true ||
+                item.matchedApp?.activityName?.lowercase(Locale.getDefault())?.contains(q) == true
         }
     }
 
@@ -204,13 +211,23 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
             ).show()
             return
         }
+        val launchablePkgs = launchableApps.map { it.packageName }.toHashSet()
         val synced = HomeCustomIconEngine.syncAppsWithIconPack(
             apps = settings.apps,
             packEnabled = true,
             catalog = cat,
             preferActivity = settings.preferActivityMatch,
         )
+        val syncedShortcuts = HomeCustomIconEngine.syncShortcutsWithIconPack(
+            shortcuts = settings.shortcuts,
+            packEnabled = true,
+            catalog = cat,
+            preferActivity = settings.preferActivityMatch,
+            launchablePackages = launchablePkgs,
+        )
         val matchedCount = synced.count {
+            it.selectionType == HomeIconSelectionType.ICON_PACK && it.selectedPackDrawable.isNotBlank()
+        } + syncedShortcuts.count {
             it.selectionType == HomeIconSelectionType.ICON_PACK && it.selectedPackDrawable.isNotBlank()
         }
         update { current ->
@@ -219,11 +236,12 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
                 iconPackPackage = pack.packageName,
                 iconPackLabel = pack.label,
                 apps = synced,
+                shortcuts = syncedShortcuts,
             )
         }
         Toast.makeText(
             context,
-            if (settings.apps.isNotEmpty()) {
+            if (settings.apps.isNotEmpty() || settings.shortcuts.isNotEmpty()) {
                 tr("home_custom_icons_auto_matched", "已为 %d 个自定义应用自动匹配图标包图标").format(matchedCount)
             } else {
                 tr("home_custom_icons_pack_activated", "已启用图标包：%s").format(pack.label)
@@ -236,11 +254,13 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
         val pack = viewingPack ?: return
         // Assign ONLY to this app's custom card without turning on global icon pack replacement.
         update { current ->
-            val exists = current.apps.any { it.packageName == app.packageName }
+            val exists = current.apps.any { it.entryKey == app.entryKey }
             val nextApps = if (exists) {
                 current.apps.map { entry ->
-                    if (entry.packageName == app.packageName) {
+                    if (entry.entryKey == app.entryKey) {
                         entry.copy(
+                            activityName = app.activityName,
+                            appLabel = app.label,
                             selectionType = HomeIconSelectionType.ICON_PACK,
                             selectedPackPackage = pack.packageName,
                             selectedPackDrawable = drawableName,
@@ -281,7 +301,7 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
     ) { padding, scroll ->
         AppList(padding, scroll, 28) {
             item(key = "pack_header_card") {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(16.dp)) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(16.dp)) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -503,7 +523,7 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
 
             if (catalog != null) {
                 item(key = "search_and_filter") {
-                    Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(14.dp)) {
+                    Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(14.dp)) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             TextField(
                                 value = searchQuery,
@@ -536,7 +556,7 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
 
                 if (gridRows.isEmpty()) {
                     item(key = "no_matching_icons") {
-                        Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(20.dp)) {
+                        Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(20.dp)) {
                             Text(
                                 text = tr("home_custom_icons_no_search_results", "没有找到匹配的图标"),
                                 style = MiuixTheme.textStyles.body2,
@@ -547,7 +567,10 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
                         }
                     }
                 } else {
-                    items(gridRows, key = { row -> row.joinToString("|") { it.drawableName } }) { rowItems ->
+                    items(
+                        gridRows,
+                        key = { row -> row.joinToString("|") { "${it.drawableName}#${it.matchedApp?.entryKey.orEmpty()}" } },
+                    ) { rowItems ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -609,6 +632,7 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
     IconPackDetailSheet(
         item = selectedItem,
         packPackage = viewingPackPkg,
+        multiEntryPackages = multiEntryPackages,
         renderParams = settings.renderParams,
         onDismiss = { selectedItem = null },
         onAssignMatched = { item ->
@@ -634,7 +658,7 @@ internal fun HomeIconPackManagerPage(back: () -> Unit) {
         title = tr("home_custom_icons_assign_to_app_title", "选择要应用该图标的应用"),
         apps = launchableApps,
         loaded = appsLoaded,
-        existingPackages = emptySet(),
+        existingEntryKeys = emptySet(),
         onSelect = { app ->
             val drawable = assignTargetDrawable
             assignTargetDrawable = null
@@ -730,6 +754,7 @@ private fun IconPackGridCell(
 private fun IconPackDetailSheet(
     item: IconPackPreviewItem?,
     packPackage: String,
+    multiEntryPackages: Set<String>,
     renderParams: HomeCustomIconRenderParams,
     onDismiss: () -> Unit,
     onAssignMatched: (IconPackPreviewItem) -> Unit,
@@ -750,25 +775,25 @@ private fun IconPackDetailSheet(
         }
     }
 
-    GlassBottomSheet(
+    WindowDialog(
         show = item != null,
         title = item?.matchedApp?.label ?: item?.drawableName,
-        subtitle = item?.let { target ->
-            if (target.matchedApp != null) "${target.matchedApp.packageName} · ${target.drawableName}"
-            else target.drawableName
-        },
-        onDismissRequest = onDismiss,
-        headerEndAction = item?.let { target ->
-            {
-                HomeIconSheetPill(
-                    text = tr("home_custom_icons_copy_name", "复制名称"),
-                    highlighted = false,
-                    onClick = { onCopyName(target.drawableName) },
-                )
+        summary = item?.let { target ->
+            val matched = target.matchedApp
+            if (matched != null) {
+                val targetDesc = if (matched.packageName in multiEntryPackages) {
+                    formatHomeIconEntrySubtitle(matched.packageName, matched.activityName)
+                } else {
+                    matched.packageName
+                }
+                "$targetDesc · ${target.drawableName}"
+            } else {
+                target.drawableName
             }
         },
+        onDismissRequest = onDismiss,
     ) {
-        val target = item ?: return@GlassBottomSheet
+        val target = item ?: return@WindowDialog
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -787,6 +812,12 @@ private fun IconPackDetailSheet(
                     bitmap = renderedBmp,
                     modifier = Modifier.weight(1f),
                 )
+            }
+            GlassDialogButton(
+                onClick = { onCopyName(target.drawableName) },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(tr("home_custom_icons_copy_name", "复制名称"))
             }
             if (target.matchedApp != null) {
                 GlassDialogButton(
@@ -1031,7 +1062,7 @@ internal fun HomeCustomIconAddAppSheet(
     title: String = tr("home_custom_icons_add_app_title", "添加自定义应用"),
     apps: List<HomeLaunchableApp>,
     loaded: Boolean,
-    existingPackages: Set<String>,
+    existingEntryKeys: Set<String>,
     onSelect: (HomeLaunchableApp) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1039,13 +1070,20 @@ internal fun HomeCustomIconAddAppSheet(
     var query by remember(show) { mutableStateOf("") }
     var showSystem by remember(show) { mutableStateOf(true) }
 
-    val filtered = remember(apps, query, showSystem, existingPackages) {
+    val multiEntryPackages = remember(apps) {
+        apps.groupingBy { it.packageName }.eachCount()
+            .filterValues { it > 1 }
+            .keys
+    }
+
+    val filtered = remember(apps, query, showSystem, existingEntryKeys) {
         val q = query.trim().lowercase(Locale.getDefault())
         apps.filter { app ->
             if (!showSystem && app.isSystemApp) return@filter false
             if (q.isEmpty()) return@filter true
             app.label.lowercase(Locale.getDefault()).contains(q) ||
-                app.packageName.lowercase(Locale.getDefault()).contains(q)
+                app.packageName.lowercase(Locale.getDefault()).contains(q) ||
+                app.activityName.lowercase(Locale.getDefault()).contains(q)
         }
     }
 
@@ -1088,16 +1126,20 @@ internal fun HomeCustomIconAddAppSheet(
                 contentPadding = contentPadding,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(filtered, key = { it.packageName }) { app ->
-                    val alreadyAdded = app.packageName in existingPackages
-                    val appIcon by produceState<Bitmap?>(null, app.packageName) {
+                items(filtered, key = { it.entryKey }) { app ->
+                    val alreadyAdded = app.entryKey in existingEntryKeys
+                    val appIcon by produceState<Bitmap?>(null, app.packageName, app.activityName) {
                         value = withContext(Dispatchers.IO) {
-                            HomeCustomIconEngine.loadAppSystemBitmap(context, app.packageName, 96)
+                            HomeCustomIconEngine.loadAppSystemBitmap(context, app.packageName, 96, app.activityName)
                         }
                     }
                     HomeIconSheetRowItem(
                         title = app.label,
-                        summary = app.packageName,
+                        summary = if (app.packageName in multiEntryPackages) {
+                            formatHomeIconEntrySubtitle(app.packageName, app.activityName)
+                        } else {
+                            app.packageName
+                        },
                         enabled = !alreadyAdded,
                         leading = {
                             Box(
@@ -1131,6 +1173,172 @@ internal fun HomeCustomIconAddAppSheet(
                             }
                         },
                         onClick = { onSelect(app) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun HomeCustomIconAddShortcutSheet(
+    show: Boolean,
+    title: String = tr("home_custom_icons_add_shortcut_title", "添加桌面快捷方式"),
+    shortcuts: List<HomePinnedShortcut>,
+    loaded: Boolean,
+    existingKeys: Set<String>,
+    onRefresh: () -> Unit,
+    onSelect: (HomePinnedShortcut) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    var query by remember(show) { mutableStateOf("") }
+    val thumbnailCache = remember(shortcuts) { HashMap<String, Bitmap?>() }
+
+    val filtered = remember(shortcuts, query) {
+        val q = query.trim().lowercase(Locale.getDefault())
+        shortcuts.filter { item ->
+            if (q.isEmpty()) return@filter true
+            item.label.lowercase(Locale.getDefault()).contains(q) ||
+                item.packageName.lowercase(Locale.getDefault()).contains(q) ||
+                item.shortcutId.lowercase(Locale.getDefault()).contains(q) ||
+                item.targetActivity.lowercase(Locale.getDefault()).contains(q)
+        }
+    }
+
+    GlassProgressiveBlurBottomSheet(
+        show = show,
+        title = title,
+        subtitle = if (loaded) "${filtered.size}" else null,
+        maxHeight = 560.dp,
+        onDismissRequest = onDismiss,
+        headerEndAction = {
+            HomeIconSheetPill(
+                text = tr("home_custom_icons_refresh_shortcuts", "刷新"),
+                highlighted = false,
+                onClick = onRefresh,
+            )
+        },
+        bottomBar = {
+            NavigationAppSearchField(
+                query = query,
+                onQueryChange = { query = it.take(128) },
+                hint = tr("home_custom_icons_search_shortcut", "搜索快捷方式名称、包名或 ID"),
+                floating = false,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            )
+        },
+    ) { contentPadding ->
+        if (!loaded) {
+            Text(
+                text = tr("home_custom_icons_loading_shortcuts", "正在扫描桌面快捷方式..."),
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.padding(contentPadding).padding(vertical = 12.dp),
+            )
+        } else if (filtered.isEmpty()) {
+            Text(
+                text = if (shortcuts.isNotEmpty() && query.isNotBlank()) {
+                    tr("home_custom_icons_no_search_results", "没有找到匹配的图标")
+                } else {
+                    tr("home_custom_icons_no_shortcuts_found", "未发现已固定的桌面快捷方式，或未获得 Root 权限")
+                },
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.padding(contentPadding).padding(vertical = 12.dp),
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = contentPadding,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(filtered, key = { it.entryKey }) { shortcut ->
+                    val alreadyAdded = shortcut.entryKey in existingKeys
+                    val cachedIcon = thumbnailCache[shortcut.entryKey]
+                    val shortcutIcon by produceState(cachedIcon, shortcut.entryKey, shortcut.bitmapPath) {
+                        if (shortcut.entryKey in thumbnailCache) {
+                            value = thumbnailCache[shortcut.entryKey]
+                            return@produceState
+                        }
+                        val loadedBmp = withContext(Dispatchers.IO) {
+                            HomePinnedShortcutScanner.loadShortcutSystemBitmap(
+                                context = context,
+                                packageName = shortcut.packageName,
+                                bitmapPath = shortcut.bitmapPath,
+                                sizePx = 96,
+                            )
+                        }
+                        thumbnailCache[shortcut.entryKey] = loadedBmp
+                        value = loadedBmp
+                    }
+                    HomeIconSheetRowItem(
+                        title = shortcut.label,
+                        summary = homeShortcutSubtitle(shortcut.packageName, shortcut.targetActivity, shortcut.shortcutId),
+                        enabled = !alreadyAdded,
+                        leading = {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedRectangle(10.dp, RoundedCornerStyle.Continuous)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (shortcutIcon != null) {
+                                    Image(
+                                        bitmap = shortcutIcon!!.asImageBitmap(),
+                                        contentDescription = shortcut.label,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            }
+                        },
+                        trailing = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                                        .clickable {
+                                            copyShortcutComponentInfo(
+                                                context = context,
+                                                label = shortcut.label,
+                                                packageName = shortcut.packageName,
+                                                targetActivity = shortcut.targetActivity,
+                                                shortcutId = shortcut.shortcutId,
+                                            )
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCopy,
+                                        contentDescription = tr("home_custom_icons_copy_component", "复制包名与启动项"),
+                                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                                if (alreadyAdded) {
+                                    HomeIconStatusPill(
+                                        text = tr("home_custom_icons_already_added", "已添加"),
+                                        highlighted = false,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = null,
+                                        tint = MiuixTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        },
+                        onClick = { onSelect(shortcut) },
                     )
                 }
             }

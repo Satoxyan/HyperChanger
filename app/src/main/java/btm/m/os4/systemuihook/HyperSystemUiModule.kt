@@ -33,6 +33,7 @@ import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.BitmapDrawable
@@ -68,6 +69,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.graphics.PathParser
+import io.github.libxposed.api.XposedInterface.Chain
 import io.github.libxposed.api.XposedInterface.ExceptionMode
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
@@ -224,6 +226,10 @@ class HyperSystemUiModule : XposedModule() {
     private val lockscreenFaceUnlockHook by lazy { LockscreenFaceUnlockHook(this) }
     private val unlockFocusAuthHook by lazy { UnlockFocusAuthHook(this) }
     private val customDepthWallpaperHooks by lazy { CustomDepthWallpaperHooks(this) }
+    private val dynamicWallpaperPortHooks by lazy { DynamicWallpaperPortHooks(this) }
+    private val interactiveWallpaperEngineHooks by lazy { InteractiveWallpaperEngineHooks(this) }
+    private val os4100ScreenRecorderIslandHook by lazy { Os4100ScreenRecorderIslandHook(this, TAG) }
+    private val os4100MultiAppVolumeHook by lazy { Os4100MultiAppVolumeHook(this, TAG) }
     internal fun installHook(member: java.lang.reflect.Executable) = hook(member)
 
     override fun onSystemServerStarting(param: SystemServerStartingParam) {
@@ -495,6 +501,52 @@ class HyperSystemUiModule : XposedModule() {
             PredictiveBackToHomeHook.install(this, loader, prefs)
         }.onFailure { error ->
             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install predictive back-to-home hook", error)
+        }
+
+        // ---- Pinned desktop shortcut custom icons ----
+        runCatching {
+            HomeShortcutIconHook.install(this, loader, prefs)
+        }.onFailure { error ->
+            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install shortcut icon hook", error)
+        }
+
+        // ---- OS 4.100 Screen Recorder Island meta-data ----
+        runCatching {
+            val computerEngine = loadFrameworkClass(loader, miuiLoader, "com.android.server.pm.ComputerEngine")
+            // Query the same package snapshot and user, without calling back through PackageManager.
+            val getPackageInfo = computerEngine?.getMethod(
+                "getPackageInfo", String::class.java, Long::class.javaPrimitiveType, Int::class.javaPrimitiveType,
+            ) ?: return@runCatching
+            computerEngine.declaredMethods
+                .filter { it.name == "getApplicationInfo" && it.parameterCount == 3 && it.parameterTypes[0] == String::class.java }
+                .forEachIndexed { idx, method ->
+                    hook(method)
+                        .setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("os4100-recorder-island:fw-app-info-$idx")
+                        .intercept { chain ->
+                            val result = chain.proceed()
+                            if (chain.getArg(0) == SYSTEM_UI &&
+                                prefs.getBoolean(KEY_OS4100_SCREEN_RECORDER_ISLAND, false) &&
+                                result is android.content.pm.ApplicationInfo
+                            ) {
+                                val flags = (chain.getArg(1) as? Number)?.toLong() ?: 0L
+                                if ((flags and android.content.pm.PackageManager.GET_META_DATA.toLong()) != 0L) {
+                                    val recorder = RequiredVersion.RECORDER
+                                    val info = runCatching {
+                                        getPackageInfo.invoke(chain.thisObject, recorder.scope.packageName, 0L, chain.getArg(2))
+                                            as? android.content.pm.PackageInfo
+                                    }.getOrNull()
+                                    if (!recorder.matches(info)) return@intercept result
+                                    val meta = android.os.Bundle(result.metaData ?: android.os.Bundle())
+                                    meta.putInt(Os4100ScreenRecorderIslandHook.META_SUPPORT_SCREEN_RECORDER_ISLAND, 1)
+                                    result.metaData = meta
+                                }
+                            }
+                            result
+                        }
+                }
+        }.onFailure { error ->
+            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "OS4.100 screen-recorder framework meta-data hook unavailable", error)
         }
 
         // ---- Small window ----
@@ -1086,7 +1138,7 @@ class HyperSystemUiModule : XposedModule() {
                 othersHooks.installPowerBatteryInfoHooks(param, preferences)
             }
             if (runCatching { android.app.Application.getProcessName() == "com.miui.securitycenter:ui" }.getOrDefault(false)) {
-                othersHooks.installSidebarHooks(param.defaultClassLoader, preferences)
+                othersHooks.installSidebarHooks(param, preferences)
                 othersHooks.installSidebarAppearanceHooks(param.defaultClassLoader, preferences)
                 othersHooks.installSidebarIconCountHooks(param.defaultClassLoader, preferences)
                 othersHooks.installVideoToolboxHooks(param, preferences)
@@ -1171,18 +1223,22 @@ class HyperSystemUiModule : XposedModule() {
             return
         }
         if (param.packageName == "com.miui.home") {
-            runCatching {
-                HomeLaunchAnimationHook.installLauncherTapTracker(this, param.defaultClassLoader)
-            }.onFailure { error ->
-                btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install launcher tap tracker", error)
+            val solidified = HomeApkSolidifier.isHomeSolidified(param.applicationInfo.sourceDir)
+            if (!solidified) {
+                runCatching {
+                    HomeLaunchAnimationHook.installLauncherTapTracker(this, param.defaultClassLoader)
+                }.onFailure { error ->
+                    btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install launcher tap tracker", error)
+                }
             }
             runCatching {
                 val preferences = getRemotePreferences(REMOTE_PREFERENCE_GROUP)
                 syncHomeRecentsNativeConfig(
                     param, readHomeRecentsSettings(preferences), readHomeFolderSettings(preferences), readHomeMaterialSettings(preferences), readHomeNativeDockSettings(preferences), readHomeMultiSplitSettings(preferences), resolveHomeGlassNativeSettings(preferences), readWidgetSettings(preferences),
-                    folderBackground = readHomeFolderBackground(preferences),
                     folderViewport = readHomeFolderViewport(preferences),
                     launchAnimation = readHomeLaunchAnimationSettings(preferences),
+                    appearance = readHomeAppearance(preferences),
+                    menu = resolveShortcutMenu(preferences),
                 )
             }.onFailure { error ->
                 btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not sync native desktop recents config", error)
@@ -1260,6 +1316,9 @@ class HyperSystemUiModule : XposedModule() {
             runCatching {
                 othersHooks.installSettingsEntryIconHook(param.defaultClassLoader, getRemotePreferences(REMOTE_PREFERENCE_GROUP))
             }.onFailure { error -> btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install Settings entry icon hook", error) }
+            runCatching {
+                othersHooks.installSettingsStackedSignalStyleHook(param.defaultClassLoader, getRemotePreferences(REMOTE_PREFERENCE_GROUP))
+            }.onFailure { error -> btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install OS4.100 stacked signal Settings hook", error) }
             return
         }
         if (param.packageName == AIRDROP_PACKAGE) {
@@ -1275,7 +1334,7 @@ class HyperSystemUiModule : XposedModule() {
             return
         }
         if (param.packageName == LOCKSCREEN_WALLPAPER) {
-            // The new HyperMusicCover runtime above owns this process's wallpaper hooks.
+            // Keep each wallpaper feature independent of the HyperMusicCover runtime.
             runCatching {
                 customDepthWallpaperHooks.installMiWallpaper(
                     param.defaultClassLoader,
@@ -1283,6 +1342,19 @@ class HyperSystemUiModule : XposedModule() {
                 )
             }.onFailure { error ->
                 btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not install custom depth MiWallpaper hook", error)
+            }
+            runCatching {
+                dynamicWallpaperPortHooks.installMiWallpaper(
+                    param.defaultClassLoader,
+                    getRemotePreferences(REMOTE_PREFERENCE_GROUP),
+                )
+            }.onFailure { error ->
+                btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not install dynamic wallpaper port MiWallpaper hook", error)
+            }
+            runCatching {
+                interactiveWallpaperEngineHooks.install(param.defaultClassLoader)
+            }.onFailure { error ->
+                HookModuleLogger.log(this, Log.WARN, TAG, "Could not install interactive wallpaper engine hook", error)
             }
             return
         }
@@ -1310,7 +1382,6 @@ class HyperSystemUiModule : XposedModule() {
                     statusBarHooks.installImportedIconHooks(preferences)
                     if (param.packageName == SYSTEM_UI) {
                         statusBarHooks.installAdjustmentHooks(param.defaultClassLoader, preferences)
-                        systemUiHooks.installMultiSmallIslandClockHook(param.defaultClassLoader, preferences)
                     }
                     islandSmoothingHook.install(param.defaultClassLoader, preferences)
                     if (param.packageName == SYSTEM_UI) {
@@ -1348,6 +1419,7 @@ class HyperSystemUiModule : XposedModule() {
                     if (!globalActionsHookInstalled) {
                         installGlobalActionsHook(param.defaultClassLoader)
                     }
+                    systemUiHooks.installPowerMenuHooks(param.defaultClassLoader, preferences)
                     if (!dynamicIslandClassDiscoveryInstalled) {
                         installDynamicIslandClassDiscovery(preferences, param.defaultClassLoader)
                         dynamicIslandClassDiscoveryInstalled = true
@@ -1363,6 +1435,8 @@ class HyperSystemUiModule : XposedModule() {
                     if (!volumePanelHooksInstalled) {
                         installVolumePanelHooks(param.defaultClassLoader, preferences)
                         volumePanelHooksInstalled = true
+                    } else if (param.packageName == SYSTEM_UI_PLUGIN) {
+                        os4100MultiAppVolumeHook.installKnown(param.defaultClassLoader, preferences)
                     }
                     if (param.packageName == SYSTEM_UI && !aospVolumePanelHooksInstalled) {
                         installAospVolumePanelFallback(param.defaultClassLoader, preferences)
@@ -1371,6 +1445,9 @@ class HyperSystemUiModule : XposedModule() {
                     if (param.packageName == SYSTEM_UI && !focusIslandWhitelistSystemUiHooksInstalled) {
                         focusIslandWhitelistSystemUiHooksInstalled =
                             installFocusIslandWhitelistSystemUiHooks(param.defaultClassLoader, preferences)
+                    }
+                    if (param.packageName == SYSTEM_UI) {
+                        os4100ScreenRecorderIslandHook.installSystemUiHooks(param.defaultClassLoader, preferences)
                     }
                     if (param.packageName == SYSTEM_UI) {
                         runCatching {
@@ -1413,6 +1490,7 @@ class HyperSystemUiModule : XposedModule() {
                     }
                     if (param.packageName == SYSTEM_UI) {
                         lockscreenHooks.installClockCustomSystemUiHooks(param.defaultClassLoader, preferences)
+                        lockscreenHooks.installInteractiveWallpaper(param.defaultClassLoader)
                     }
                     if (!lockscreenCarrierHideHookInstalled) {
                         lockscreenCarrierHideHookInstalled = installLockscreenCarrierHideHook(
@@ -1439,6 +1517,7 @@ class HyperSystemUiModule : XposedModule() {
                         systemUiDepthHookInstalled = true
                     }
                     if (param.packageName == SYSTEM_UI) {
+                        lockscreenHooks.installCurtainUnlockHooks(param.defaultClassLoader, preferences)
                         lockscreenHooks.installBottomTextHooks(param.defaultClassLoader, preferences)
                         lockscreenHooks.installBottomGestureLineHooks(param.defaultClassLoader, preferences)
                     }
@@ -1497,7 +1576,8 @@ class HyperSystemUiModule : XposedModule() {
                     if (param.packageName == SYSTEM_UI && !systemUiClockMaterialLimitHookInstalled) {
                         installClockMaterialLimitHook(param.defaultClassLoader, preferences)
                         installClockMaterialCapabilityHook(param.defaultClassLoader, preferences)
-                        installSystemUiClockGlassRestoreHook(param.defaultClassLoader, preferences)
+                        installSystemUiClockWallpaperHook(param.defaultClassLoader, preferences)
+                        lockscreenHooks.installClockGlassHooks(param.defaultClassLoader, preferences, editor = false)
                         systemUiClockMaterialLimitHookInstalled = true
                     }
                     if (param.packageName == SYSTEM_UI_PLUGIN && !softGlassThemePluginHookInstalled) {
@@ -1506,7 +1586,14 @@ class HyperSystemUiModule : XposedModule() {
                     }
                 }
                 AOD -> {
+                    lockscreenHooks.installInteractiveEditor(param.defaultClassLoader, preferences)
                     customDepthWallpaperHooks.installVideoValidationBypass(param.defaultClassLoader)
+                    lockscreenHooks.installVideoDepthHooks(param.defaultClassLoader, preferences)
+                    runCatching {
+                        dynamicWallpaperPortHooks.installAod(param.defaultClassLoader, preferences, customDepthWallpaperHooks)
+                    }.onFailure { error ->
+                        HookModuleLogger.log(this, Log.WARN, TAG, "Could not install dynamic wallpaper port AOD hook", error)
+                    }
                     lockscreenHooks.installShortcutGestureHooks(param.defaultClassLoader, preferences)
                     if (!depthEffectHookInstalled) {
                         installDepthEffectHook(param.defaultClassLoader, preferences)
@@ -1518,6 +1605,7 @@ class HyperSystemUiModule : XposedModule() {
                         installClockMaterialLimitHook(param.defaultClassLoader, preferences)
                         installClockMaterialCapabilityHook(param.defaultClassLoader, preferences)
                         installAodClockMaterialLimitHook(param.defaultClassLoader, preferences)
+                        lockscreenHooks.installClockGlassHooks(param.defaultClassLoader, preferences, editor = true)
                         aodClockMaterialLimitHookInstalled = true
                     }
                     if (!aodLockscreenClockColonHookInstalled) {
@@ -1549,6 +1637,7 @@ class HyperSystemUiModule : XposedModule() {
                         othersHooks.installSubScreenCenterAppWidgetState(param.defaultClassLoader)
                     }
                     othersHooks.installMusicControlWhitelistHook(param, preferences)
+                    othersHooks.installRearScreenLyricsHooks(param.defaultClassLoader, preferences)
                     othersHooks.installRearScreenLeftSwipeHook(param.defaultClassLoader, preferences)
                 }
                 PERSONAL_ASSISTANT -> {
@@ -1566,8 +1655,15 @@ class HyperSystemUiModule : XposedModule() {
                     }
                 }
                 THEME_MANAGER -> {
+                    lockscreenHooks.installInteractiveEditor(param.defaultClassLoader, preferences)
                     customDepthWallpaperHooks.installThemeManager(param.defaultClassLoader, preferences)
                     customDepthWallpaperHooks.installVideoValidationBypass(param.defaultClassLoader)
+                    lockscreenHooks.installVideoDepthHooks(param.defaultClassLoader, preferences)
+                    runCatching {
+                        dynamicWallpaperPortHooks.installThemeManager(param.defaultClassLoader, preferences, customDepthWallpaperHooks)
+                    }.onFailure { error ->
+                        HookModuleLogger.log(this, Log.WARN, TAG, "Could not install dynamic wallpaper port ThemeManager hook", error)
+                    }
                     // Catalog merge/sanitizer hooks are harmless when the feature toggle is
                     // off and must be installed before ThemeManager initializes its ViewModel.
                     othersHooks.installThemeManagerRearScreenFeatureGuards(param.defaultClassLoader)
@@ -1579,6 +1675,7 @@ class HyperSystemUiModule : XposedModule() {
                             setOf("vyq", "lrht", "uv6"),
                         )
                         installThemeManagerEditorClockMaterialHook(param.defaultClassLoader, preferences)
+                        lockscreenHooks.installClockGlassHooks(param.defaultClassLoader, preferences, editor = true)
                         themeManagerClockMaterialLimitHookInstalled = true
                     }
                     installAodLockscreenTemplateLimitHook(param.defaultClassLoader, preferences)
@@ -2191,6 +2288,9 @@ class HyperSystemUiModule : XposedModule() {
                                     // injected child, whose listener owns the eventual action.
                                     false
                                 } else {
+                                    synchronized(controlCenterButtonsLock) {
+                                        controlCenterActiveTouchButton = null
+                                    }
                                     chain.proceed()
                                 }
                             }
@@ -2233,6 +2333,19 @@ class HyperSystemUiModule : XposedModule() {
                         }
                         when (event.actionMasked) {
                             MotionEvent.ACTION_DOWN -> {
+                                val source = chain.args.getOrNull(1) as? String
+                                val handler = chain.thisObject
+                                if (!isControlCenterExpandedForTopButtons(handler)) {
+                                    synchronized(controlCenterButtonsLock) {
+                                        controlCenterActiveTouchButton = null
+                                    }
+                                    if (source == "status_bar" &&
+                                        readInheritedField(handler, "handlingExpand") == true
+                                    ) {
+                                        clearControlCenterHandlerExpandFlag(handler)
+                                    }
+                                    return@intercept chain.proceed()
+                                }
                                 val hit = findControlCenterTopButtonHit(event)
                                 if (hit != null) {
                                     synchronized(controlCenterButtonsLock) {
@@ -2241,6 +2354,9 @@ class HyperSystemUiModule : XposedModule() {
                                     btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "Control-center button DOWN via event handler: ${hit.tag}")
                                     true
                                 } else {
+                                    synchronized(controlCenterButtonsLock) {
+                                        controlCenterActiveTouchButton = null
+                                    }
                                     chain.proceed()
                                 }
                             }
@@ -2249,6 +2365,7 @@ class HyperSystemUiModule : XposedModule() {
                                 synchronized(controlCenterButtonsLock) {
                                     controlCenterActiveTouchButton = null
                                 }
+                                clearControlCenterHandlerExpandFlag(chain.thisObject)
                                 performControlCenterTopButtonAction(active)
                                 true
                             } else chain.proceed()
@@ -2256,6 +2373,7 @@ class HyperSystemUiModule : XposedModule() {
                                 synchronized(controlCenterButtonsLock) {
                                     controlCenterActiveTouchButton = null
                                 }
+                                clearControlCenterHandlerExpandFlag(chain.thisObject)
                                 true
                             } else chain.proceed()
                             else -> if (active != null) true else chain.proceed()
@@ -2459,12 +2577,67 @@ class HyperSystemUiModule : XposedModule() {
         if (height == null || max <= 0f) 0f else (height.toFloat() / max).coerceIn(0f, 1f)
     }.getOrDefault(0f)
 
+    private fun isControlCenterExpandedForTopButtons(handler: Any?): Boolean {
+        var resolvedAny = false
+        if (handler != null) {
+            val startable = readInheritedField(handler, "startable")
+            if (startable != null) {
+                resolvedAny = true
+                val expanded = runCatching {
+                    startable.javaClass.methods.firstOrNull {
+                        it.name == "getExpanded" && it.parameterCount == 0
+                    }?.invoke(startable) as? Boolean
+                }.getOrNull()
+                if (expanded == true) return true
+            }
+            val expandDelegate = readInheritedField(handler, "expandDelegate")
+            if (expandDelegate != null) {
+                resolvedAny = true
+                val appearance = runCatching {
+                    expandDelegate.javaClass.methods.firstOrNull {
+                        it.name == "getAppearance" && it.parameterCount == 0
+                    }?.invoke(expandDelegate) as? Boolean
+                }.getOrNull()
+                if (appearance == true) return true
+            }
+            if (resolvedAny) return false
+        }
+        return synchronized(controlCenterButtonsLock) {
+            !controlCenterButtonsHiddenByCollapse &&
+                !controlCenterButtonsCollapsing &&
+                controlCenterButtonsExpansionProgress > 0.05f
+        }
+    }
+
+    private fun clearControlCenterHandlerExpandFlag(handler: Any?) {
+        if (handler == null) return
+        runCatching {
+            findField(handler.javaClass, "handlingExpand")?.setBoolean(handler, false)
+            findField(handler.javaClass, "receivedSelfEvent")?.setBoolean(handler, false)
+        }
+    }
+
     private fun findControlCenterTopButtonHit(event: MotionEvent): View? {
         val buttons = synchronized(controlCenterButtonsLock) {
+            if (controlCenterButtonsHiddenByCollapse ||
+                controlCenterButtonsCollapsing ||
+                controlCenterButtonsExpansionProgress <= 0.05f
+            ) {
+                return null
+            }
             listOf(controlCenterPlusButton, controlCenterPowerButton)
         }
         return buttons.filterNotNull().firstOrNull { button ->
-            if (!button.isShown || button.width <= 0 || button.height <= 0) return@firstOrNull false
+            if (!button.isShown || button.alpha <= 0.05f || button.width <= 0 || button.height <= 0) {
+                return@firstOrNull false
+            }
+            var ancestor = button.parent
+            while (ancestor is View) {
+                if (ancestor.visibility != View.VISIBLE || ancestor.alpha <= 0.05f) {
+                    return@firstOrNull false
+                }
+                ancestor = ancestor.parent
+            }
             val visibleBounds = Rect()
             if (!button.getGlobalVisibleRect(visibleBounds) || !visibleBounds.contains(event.rawX.toInt(), event.rawY.toInt()))
                 return@firstOrNull false
@@ -3477,7 +3650,7 @@ class HyperSystemUiModule : XposedModule() {
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("clock-material-limit")
                 .intercept { chain ->
-                    if (!preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false)) {
+                    if (!preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false)) {
                         return@intercept chain.proceed()
                     }
                     // SystemUI uses (preset, context, bean), while the DEV AOD build uses
@@ -3495,7 +3668,7 @@ class HyperSystemUiModule : XposedModule() {
                         bean?.javaClass?.getMethod("getClockEffect")?.invoke(bean) as? Int
                     }.getOrNull()
                     val result = chain.proceed()
-                    if (originalEffect == CLOCK_EFFECT_GLASS || originalEffect == CLOCK_EFFECT_OVERLAY) {
+                    if (isClockGlass(originalEffect) || originalEffect == CLOCK_EFFECT_OVERLAY) {
                         runCatching {
                             bean?.javaClass?.getMethod("setClockEffect", Int::class.javaPrimitiveType)
                                 ?.invoke(bean, originalEffect)
@@ -3511,67 +3684,43 @@ class HyperSystemUiModule : XposedModule() {
         }
     }
 
-    /** Restore glass fields after SystemUI parses and normalizes persisted clock settings. */
-    private fun installSystemUiClockGlassRestoreHook(
+    /** The wallpaper callback downgrades both the live bean and the saved editor configuration. */
+    private fun installSystemUiClockWallpaperHook(
         classLoader: ClassLoader,
         preferences: SharedPreferences,
     ) {
+        if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
         runCatching {
-            val controllerClass = classLoader.loadClass("com.miui.clock.MiuiClockController")
-            hook(controllerClass.getMethod("getClockBeanFromSetting", String::class.java))
+            val callback = classLoader.loadClass(
+                "com.android.keyguard.clock.KeyguardClockContainer\$mMiuiKeyguardUpdateMonitorCallback\$1",
+            )
+            val method = callback.getDeclaredMethod("onLockWallpaperChange", Boolean::class.javaPrimitiveType)
+            check(method.returnType == Void.TYPE)
+            hookDeoptimized(method)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
-                .setId("systemui-restore-persisted-glass-clock")
+                .setId("systemui-preserve-glass-clock-on-wallpaper-change")
                 .intercept { chain ->
-                    val result = chain.proceed()
-                    if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
-                        isDowngradedGlassClockBean(result)
-                    ) restoreGlassClockBean(result)
-                    result
-                }
+                    if (!preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false)) {
+                        return@intercept chain.proceed()
+                    }
+                    val container = readField(chain.thisObject, "this\$0")
+                    val manager = readField(container, "mMiuiKeyguardWallPaperManager")
+                    val type = readField(manager, "mKeyguardWallpaperType") as? String
+                    if (!isDynamicClockWallpaper(type)) return@intercept chain.proceed()
 
-            hook(controllerClass.getMethod(
-                "setClockBean",
-                Boolean::class.javaPrimitiveType,
-                Boolean::class.javaPrimitiveType,
-                classLoader.loadClass("com.miui.clock.module.ClockBean"),
-            ))
-                .setExceptionMode(ExceptionMode.PROTECTIVE)
-                .setId("systemui-preserve-glass-clock-bean")
-                .intercept { chain ->
-                    val bean = chain.getArg(2)
-                    val restore = preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
-                        isDowngradedGlassClockBean(bean)
-                    if (restore) restoreGlassClockBean(bean)
-                    val result = chain.proceed()
-                    if (restore) restoreGlassClockBean(bean)
-                    result
+                    val controller = readField(container, "mMiuiClockController")
+                    val bean = readField(controller, "mClockBean")
+                    if (isClockGlass(readField(bean, "clockEffect"))) null else chain.proceed()
                 }
-            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Installed SystemUI glass clock restore hooks")
         }.onFailure { error ->
-            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "SystemUI glass clock restore hooks unavailable", error)
+            HookModuleLogger.log(this, Log.WARN, TAG, "Clock wallpaper fallback hook unavailable", error)
         }
     }
 
-    private fun isDowngradedGlassClockBean(bean: Any?): Boolean = runCatching {
-        val templateId = bean?.javaClass?.getMethod("getTemplateId")?.invoke(bean) as? String
-            ?: return@runCatching false
-        if (templateId != "all_in_one" && !templateId.startsWith("all_in_one_")) return@runCatching false
-        if (bean.javaClass.getMethod("getClockEffect").invoke(bean) as? Int != 1) return@runCatching false
-        val style = bean.javaClass.getMethod("getStyle").invoke(bean) as? Int ?: return@runCatching false
-        val fontStyle = bean.javaClass.getMethod("getFontStyle").invoke(bean) as? Int ?: return@runCatching false
-        val hollowStyle = bean.javaClass.getMethod("getHollowStyle").invoke(bean) as? Int ?: return@runCatching false
-        val transparency = (bean.javaClass.getMethod("getGlassTransparency").invoke(bean) as? Number)?.toFloat()
-            ?: return@runCatching false
-        style == 5 && fontStyle == 22 && hollowStyle in 0..1 && transparency.isFinite() && transparency in 0f..0.2f
-    }.getOrDefault(false)
-
-    private fun restoreGlassClockBean(bean: Any?) {
-        runCatching {
-            bean?.javaClass?.getMethod("setClockEffect", Int::class.javaPrimitiveType)
-                ?.invoke(bean, CLOCK_EFFECT_GLASS)
-        }.onFailure { error ->
-            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not restore persisted glass clock effect", error)
-        }
+    private fun isDynamicClockWallpaper(type: String?): Boolean = when (type) {
+        "sensor", "live_picker" -> true
+        "super_save_power" -> false
+        else -> isDynamicWallpaperResourceType(type)
     }
 
     private fun installDynamicIslandHooks(
@@ -3588,7 +3737,7 @@ class HyperSystemUiModule : XposedModule() {
         installMediaSourceIconHooks(classLoader, preferences)
         systemUiHooks.installDynamicIslandMiniBarHook(classLoader, preferences)
         systemUiHooks.installDynamicIslandAppearanceHooks(classLoader, preferences)
-        systemUiHooks.installMultiSmallIslandHooks(classLoader, preferences)
+        os4100ScreenRecorderIslandHook.installPluginHooks(classLoader, preferences)
         if (!focusIslandWhitelistPluginHooksInstalled) {
             focusIslandWhitelistPluginHooksInstalled =
                 installFocusIslandWhitelistPluginHooks(classLoader, preferences)
@@ -3926,27 +4075,44 @@ class HyperSystemUiModule : XposedModule() {
         systemUiClassLoader: ClassLoader,
     ) {
         runCatching {
+            // Resolve delegates before either loadClass overload can re-enter their initialization.
+            val recorderHook = os4100ScreenRecorderIslandHook
+            val faceHook = lockscreenFaceUnlockHook
+            val volumeHook = os4100MultiAppVolumeHook
             fun handleLoadedClass(loadedClass: Class<*>) {
                 // Every observer below targets com.*/miui.* classes only. Plugin startup loads
                 // thousands of boot-classpath classes; filtering them by name here keeps the
                 // discovery fan-out out of that path, which showed up in the SCREEN_OFF/ON ANR
                 // traces as nested ClassLoader.loadClass interceptions.
-                val loadedName = loadedClass.name
-                if (!loadedName.startsWith("com.") && !loadedName.startsWith("miui.")) return
+                // Face unlock also matches vendor classes outside the usual SystemUI namespaces.
+                val name = loadedClass.name
+                val faceTarget = faceHook.isDiscoveryTarget(name)
+                if (!faceTarget && !name.startsWith("com.") && !name.startsWith("miui.")) return
                 if (controlCenterClassDiscoveryInProgress.get() == true) return
                 controlCenterClassDiscoveryInProgress.set(true)
                 try {
-                controlCenterHooks.onHeaderClassLoaded(loadedClass, preferences)
-                notificationHooks.onClassLoaded(loadedClass, preferences)
-                islandSmoothingHook.onClassLoaded(loadedClass, preferences)
-                lockscreenFaceUnlockHook.onClassLoaded(loadedClass)
-                if ((loadedName == CONTROL_CENTER_EDIT_BUTTON_CONTROLLER_CLASS ||
-                    loadedName == CONTROL_CENTER_CONTENT_DISTRIBUTOR_CLASS ||
-                    loadedName == CONTROL_CENTER_MAIN_PANEL_CONTROLLER_CLASS ||
-                    loadedName == CONTROL_CENTER_EXPAND_CONTROLLER_CLASS ||
-                    loadedName == CONTROL_CENTER_HEADER_CONTROLLER_CLASS ||
-                    loadedName == CONTROL_CENTER_TOUCH_CONTROLLER_CLASS ||
-                    loadedName == CONTROL_CENTER_EVENT_HANDLER_CLASS) &&
+                if (name.startsWith("miui.systemui.controlcenter.") ||
+                    name.startsWith("com.android.systemui.controlcenter.") ||
+                    name.startsWith("com.android.systemui.qs.") ||
+                    name.startsWith("com.android.systemui.QSControlMiPlay") ||
+                    name.startsWith("com.android.systemui.statusbar.") ||
+                    name.startsWith("com.android.systemui.settings.brightness.") ||
+                    name.startsWith("com.miui.systemui.shade.")
+                ) controlCenterHooks.onHeaderClassLoaded(loadedClass, preferences)
+                if (name.startsWith("miui.systemui.")) {
+                    notificationHooks.onClassLoaded(loadedClass, preferences)
+                    islandSmoothingHook.onClassLoaded(loadedClass, preferences)
+                    recorderHook.onPluginClassLoaded(loadedClass, preferences)
+                }
+                dispatchMultiAppVolumeClass(loadedClass, preferences, volumeHook)
+                if (faceTarget) faceHook.onClassLoaded(loadedClass)
+                if ((name == CONTROL_CENTER_EDIT_BUTTON_CONTROLLER_CLASS ||
+                    name == CONTROL_CENTER_CONTENT_DISTRIBUTOR_CLASS ||
+                    name == CONTROL_CENTER_MAIN_PANEL_CONTROLLER_CLASS ||
+                    name == CONTROL_CENTER_EXPAND_CONTROLLER_CLASS ||
+                    name == CONTROL_CENTER_HEADER_CONTROLLER_CLASS ||
+                    name == CONTROL_CENTER_TOUCH_CONTROLLER_CLASS ||
+                    name == CONTROL_CENTER_EVENT_HANDLER_CLASS) &&
                     // One discovery pass per loaded class: a failed pass used to re-run
                     // reflection scans and stack-trace logging on every later load of the same
                     // class, straight inside the plugin-load transaction.
@@ -3979,15 +4145,11 @@ class HyperSystemUiModule : XposedModule() {
                         }
                     }
                 }
-                if (loadedClass.name in setOf(
-                        GLOBAL_ACTIONS_PLUGIN_CLASS,
-                        GLOBAL_ACTIONS_COMPONENT_CLASS,
-                        GLOBAL_ACTIONS_IMPL_CLASS,
-                        COMMAND_QUEUE_CLASS,
-                    ) && !globalActionsHookedClasses.contains(loadedClass.name)
+                if (loadedClass.name in GLOBAL_ACTION_DISCOVERY_TARGETS && !globalActionsHookedClasses.contains(loadedClass.name)
                 ) {
                     loadedClass.classLoader?.let { pluginClassLoader ->
                         installGlobalActionsHook(pluginClassLoader, loadedClass)
+                        systemUiHooks.installPowerMenuHooks(pluginClassLoader, preferences)
                     }
                 }
                 if (loadedClass.name == DYNAMIC_ISLAND_BACKGROUND_CLASS && !dynamicIslandHooksInstalled) {
@@ -4223,7 +4385,7 @@ class HyperSystemUiModule : XposedModule() {
                 if (retainClock || retainClassicShade) {
                     synchronized(softGlassBaselines) {
                         val retired = softGlassBaselines.keys.filterNot {
-                            (retainClock && btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.isHostedClockView(it)) ||
+                            (retainClock && btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isHostedClockView(it)) ||
                                 (retainClassicShade && isClassicCcShadeSurface(it))
                         }
                         retired.forEach { softGlassBaselines.remove(it); softGlassArrayPairs.remove(it); softGlassLegacyBlends.remove(it); volumeGlobalRecipes.remove(it) }
@@ -4380,7 +4542,7 @@ class HyperSystemUiModule : XposedModule() {
     }
 
     private fun iosClockGlassSettings(view: View): btm.m.os4.systemuihook.SoftGlassSettings? {
-        if (!btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.isHostedClockView(view)) return null
+        if (!btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isHostedClockView(view)) return null
         val selected = iosNotificationClockGlassRuntime?.settings?.takeIf { it.enabled } ?: return null
         return if (selected.useGlobal) (softGlassRuntime?.settings ?: SoftGlassSettings(enabled = true)).copy(enabled = true)
         else selected.glass.copy(enabled = true)
@@ -5545,8 +5707,9 @@ class HyperSystemUiModule : XposedModule() {
         runCatching {
             val companionClass = classLoader.loadClass("com.miui.keyguard.editor.viewmodel.EditFragmentViewModel\$Companion")
             val method = companionClass.declaredMethods.firstOrNull {
-                it.name == "computeSupportedClockEffect" && it.parameterCount == 2 &&
-                    it.parameterTypes[1] == Int::class.javaPrimitiveType
+                it.name == "computeSupportedClockEffect" && it.parameterCount in 2..3 &&
+                    it.parameterTypes[1] == Int::class.javaPrimitiveType &&
+                    (it.parameterCount == 2 || it.parameterTypes[2] == Context::class.java)
             } ?: error("computeSupportedClockEffect was not found")
             method.isAccessible = true
             hookDeoptimized(method)
@@ -5554,8 +5717,8 @@ class HyperSystemUiModule : XposedModule() {
                 .setId("aod-editor-clock-material-limit")
                 .intercept { chain ->
                     val effect = chain.getArg(1) as? Int
-                    if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
-                        (effect == CLOCK_EFFECT_GLASS || effect == CLOCK_EFFECT_OVERLAY)
+                    if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false) &&
+                        (isClockGlass(effect) || effect == CLOCK_EFFECT_OVERLAY)
                     ) effect else chain.proceed()
                 }
 
@@ -5568,8 +5731,8 @@ class HyperSystemUiModule : XposedModule() {
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .setId("aod-editor-glass-selection-limit")
                     .intercept { chain ->
-                        if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
-                            chain.getArg(0) == CLOCK_EFFECT_GLASS
+                        if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false) &&
+                            isClockGlass(chain.getArg(0))
                         ) false else chain.proceed()
                     }
             }
@@ -5586,8 +5749,8 @@ class HyperSystemUiModule : XposedModule() {
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .setId("aod-editor-glass-effect-disable")
                     .intercept { chain ->
-                        if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
-                            chain.getArg(0) == CLOCK_EFFECT_GLASS
+                        if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false) &&
+                            isClockGlass(chain.getArg(0))
                         ) false else chain.proceed()
                     }
             }
@@ -5605,8 +5768,8 @@ class HyperSystemUiModule : XposedModule() {
                             val filterId = runCatching {
                                 chain.thisObject.javaClass.getMethod("getFilterId").invoke(chain.thisObject) as? Int
                             }.getOrNull()
-                            if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
-                                (filterId == CLOCK_EFFECT_GLASS || filterId == CLOCK_EFFECT_OVERLAY)
+                            if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false) &&
+                                (isClockGlass(filterId) || filterId == CLOCK_EFFECT_OVERLAY)
                             ) chain.proceed(arrayOf(true)) else chain.proceed()
                         }
                 }
@@ -5618,8 +5781,8 @@ class HyperSystemUiModule : XposedModule() {
                     val filterId = runCatching {
                         chain.thisObject.javaClass.getMethod("getFilterId").invoke(chain.thisObject) as? Int
                     }.getOrNull()
-                    if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
-                        filterId == CLOCK_EFFECT_GLASS
+                    if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false) &&
+                        isClockGlass(filterId)
                     ) true else chain.proceed()
                 }
 
@@ -5634,8 +5797,8 @@ class HyperSystemUiModule : XposedModule() {
                     .intercept { chain ->
                         val filter = chain.getArg(0)
                         val effect = runCatching { filter?.javaClass?.getMethod("getFilterId")?.invoke(filter) as? Int }.getOrNull()
-                        if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
-                            (effect == CLOCK_EFFECT_GLASS || effect == CLOCK_EFFECT_OVERLAY)
+                        if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false) &&
+                            (isClockGlass(effect) || effect == CLOCK_EFFECT_OVERLAY)
                         ) false else chain.proceed()
                     }
             }
@@ -5656,8 +5819,8 @@ class HyperSystemUiModule : XposedModule() {
                     }.getOrNull()
                     val effect = runCatching { clock?.javaClass?.getMethod("getClockEffect")?.invoke(clock) as? Int }.getOrNull()
                     val result = chain.proceed()
-                    if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
-                        (effect == CLOCK_EFFECT_GLASS || effect == CLOCK_EFFECT_OVERLAY)
+                    if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false) &&
+                        (isClockGlass(effect) || effect == CLOCK_EFFECT_OVERLAY)
                     ) {
                         runCatching {
                             clock?.javaClass?.getMethod("setClockEffect", Int::class.javaPrimitiveType)?.invoke(clock, effect)
@@ -5681,16 +5844,20 @@ class HyperSystemUiModule : XposedModule() {
         if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
         runCatching {
             val config = classLoader.loadClass("com.miui.clock.utils.DeviceConfig")
+            val capabilityNames = if (aliases.isNotEmpty() && config.declaredMethods.any {
+                    it.name == "gvn7" && it.parameterTypes.contentEquals(arrayOf(Context::class.java)) &&
+                        it.returnType == Boolean::class.javaPrimitiveType
+                }) setOf("e", "uv6", "vyq") else aliases
             config.declaredMethods.filter {
                 it.parameterCount == 0 && it.returnType == Boolean::class.javaPrimitiveType &&
-                    it.name in setOf("supportGlassEffect", "supportDiffEffect", "supportDiffEffectAndGradientEffect") + aliases
+                    it.name in setOf("supportGlassEffect", "supportDiffEffect", "supportDiffEffectAndGradientEffect") + capabilityNames
             }.forEach { method ->
                 method.isAccessible = true
                 hookDeoptimized(method)
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .setId("clock-material-capability-${method.name}")
                     .intercept { chain ->
-                        if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false)) true else chain.proceed()
+                        if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false)) true else chain.proceed()
                     }
             }
         }.onFailure { error ->
@@ -5703,25 +5870,29 @@ class HyperSystemUiModule : XposedModule() {
         runCatching {
             val companion = classLoader.loadClass("com.miui.keyguard.editor.viewmodel.EditFragmentViewModel\$Companion")
             val configClass = classLoader.loadClass("com.miui.keyguard.editor.data.bean.CommonConfig")
-            val method = companion.getDeclaredMethod("k", configClass, Int::class.javaPrimitiveType)
+            val method = companion.declaredMethods.firstOrNull {
+                it.name == "toq" && it.parameterTypes.contentEquals(arrayOf(configClass, Integer.TYPE, Context::class.java))
+            } ?: companion.getDeclaredMethod("k", configClass, Int::class.javaPrimitiveType)
             method.isAccessible = true
             hookDeoptimized(method)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("theme-manager-editor-clock-material-limit")
                 .intercept { chain ->
                     val effect = chain.getArg(1) as? Int
-                    if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
-                        (effect == CLOCK_EFFECT_GLASS || effect == CLOCK_EFFECT_OVERLAY)
+                    if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false) &&
+                        (isClockGlass(effect) || effect == CLOCK_EFFECT_OVERLAY)
                     ) effect else chain.proceed()
                 }
-            companion.getDeclaredMethod("f7l8", Int::class.javaPrimitiveType, configClass).also { disable ->
+            companion.getDeclaredMethod(
+                if (method.parameterCount == 3) "ld6" else "f7l8", Integer.TYPE, configClass,
+            ).also { disable ->
                 disable.isAccessible = true
                 hook(disable)
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .setId("theme-manager-editor-glass-selection-limit")
                     .intercept { chain ->
-                        if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
-                            chain.getArg(0) == CLOCK_EFFECT_GLASS
+                        if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false) &&
+                            isClockGlass(chain.getArg(0))
                         ) false else chain.proceed()
                     }
             }
@@ -5740,8 +5911,8 @@ class HyperSystemUiModule : XposedModule() {
                                 chain.thisObject.javaClass.getDeclaredMethod("s").apply { isAccessible = true }
                                     .invoke(chain.thisObject) as? Int
                             }.getOrNull()
-                            if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
-                                filterId == CLOCK_EFFECT_GLASS
+                            if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false) &&
+                                isClockGlass(filterId)
                             ) true else chain.proceed()
                         }
                 }
@@ -5805,14 +5976,15 @@ class HyperSystemUiModule : XposedModule() {
         runCatching {
             val templateApi = classLoader.loadClass(THEME_MANAGER_TEMPLATE_API_CLASS)
             val applyWallpaperType = templateApi.declaredMethods.firstOrNull {
-                it.name == THEME_MANAGER_TEMPLATE_API_METHOD && it.parameterCount == 3
+                it.name in setOf(THEME_MANAGER_TEMPLATE_API_METHOD, "hyow") && it.parameterCount == 3 &&
+                    it.parameterTypes[2].name == "com.miui.keyguard.editor.data.bean.CommonConfig"
             } ?: error("$THEME_MANAGER_TEMPLATE_API_METHOD was not found")
             applyWallpaperType.isAccessible = true
             hookDeoptimized(applyWallpaperType)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("theme-manager-clock-material-limit")
                 .intercept { chain ->
-                    if (!preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false)) {
+                    if (!preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false)) {
                         return@intercept chain.proceed()
                     }
                     val templateConfig = chain.getArg(2)
@@ -5824,7 +5996,7 @@ class HyperSystemUiModule : XposedModule() {
                         clockInfo?.javaClass?.getMethod("getClockEffect")?.invoke(clockInfo) as? Int
                     }.getOrNull()
                     val result = chain.proceed()
-                    if (originalEffect == CLOCK_EFFECT_GLASS || originalEffect == CLOCK_EFFECT_OVERLAY) {
+                    if (isClockGlass(originalEffect) || originalEffect == CLOCK_EFFECT_OVERLAY) {
                         runCatching {
                             clockInfo?.javaClass?.getMethod(
                                 "setClockEffect",
@@ -6745,9 +6917,9 @@ class HyperSystemUiModule : XposedModule() {
     ) {
         if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
         val widgetRuntime = btm.m.os4.systemuihook.newnotificationcenter.IosNotificationWidgetRuntime(preferences) {
-            btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.invalidateLockscreenWidgets()
+            btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.invalidateLockscreenWidgets()
         }
-        btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.configureLockscreenWidgets(
+        btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.configureLockscreenWidgets(
             widgetRuntime::enabled,
             { host -> createLockscreenWidgetController(host, null, null, preferences, classLoader) },
         )
@@ -6810,6 +6982,7 @@ class HyperSystemUiModule : XposedModule() {
                                 HookModuleSafety.deferInstall(Runnable {
                                     runCatching {
                                         lockscreenHooks.installShortcutGestureHooks(pluginLoader, preferences)
+                                        lockscreenHooks.installVideoDepthHooks(pluginLoader, preferences)
                                         // Some HyperOS builds host the lockscreen editor inside
                                         // SystemUI's AOD plugin, bypassing the standalone AOD
                                         // package callback. Install the full glass chain in the
@@ -6817,6 +6990,7 @@ class HyperSystemUiModule : XposedModule() {
                                         installClockMaterialLimitHook(pluginLoader, preferences)
                                         installClockMaterialCapabilityHook(pluginLoader, preferences)
                                         installAodClockMaterialLimitHook(pluginLoader, preferences)
+                                        lockscreenHooks.installClockGlassHooks(pluginLoader, preferences, editor = true)
                                         installVideoWallpaperGlassSupportHook(pluginLoader, preferences)
                                     }.onFailure { btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not bind AOD shortcut plugin", it) }
                                 })
@@ -8349,6 +8523,16 @@ class HyperSystemUiModule : XposedModule() {
                         }.onFailure { error ->
                             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not attach lockscreen notification wake flow", error)
                         }
+                        runCatching {
+                            installFodEnrollmentFlowOverride(
+                                chain.thisObject,
+                                flowsField,
+                                positionFlowClass.classLoader,
+                                preferences,
+                            )
+                        }.onFailure { error ->
+                            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not override lockscreen FOD position", error)
+                        }
                         val originalCollector = chain.getArg(0) ?: return@intercept chain.proceed()
                         val collectorType = collect.parameterTypes.firstOrNull()
                             ?: return@intercept chain.proceed()
@@ -8433,6 +8617,77 @@ class HyperSystemUiModule : XposedModule() {
             }
         }
         return result.toList()
+    }
+
+    /**
+     * Makes the final combine input (hasEnrolledTemplatesFlow) report false while the feature is
+     * enabled.  Decorating the source flow keeps preference changes live and leaves all other
+     * FOD behavior untouched.
+     */
+    private fun installFodEnrollmentFlowOverride(
+        combineFlow: Any?,
+        flowsField: java.lang.reflect.Field,
+        classLoader: ClassLoader?,
+        preferences: SharedPreferences,
+    ) {
+        val owner = combineFlow ?: return
+        val flows = flowsField.get(owner) as? Array<Any?> ?: return
+        if (flows.isEmpty()) return
+        val loader = classLoader ?: flowsField.type.componentType?.classLoader ?: return
+        synchronized(fodEnrollmentFlowOverrides) {
+            if (fodEnrollmentFlowOverrides.containsKey(owner)) return
+            val flowClass = loader.loadClass("kotlinx.coroutines.flow.Flow")
+            // Keep original lastIndex behavior on stock 7-flow ROMs; only fall back to slot 6
+            // (hasEnrolledTemplatesFlow) when a ROM appends extra flows after it.
+            val targetIndex = if (flows.size <= 7) {
+                flows.lastIndex
+            } else {
+                6.takeIf { flowClass.isInstance(flows.getOrNull(it)) } ?: flows.lastIndex
+            }
+            val sourceFlow = flows.getOrNull(targetIndex) ?: return
+            if (!flowClass.isInstance(sourceFlow)) return
+            flows[targetIndex] = createFodEnrollmentFlowOverride(
+                sourceFlow,
+                flowClass,
+                loader,
+                preferences,
+            )
+            fodEnrollmentFlowOverrides[owner] = sourceFlow
+        }
+    }
+
+    private fun createFodEnrollmentFlowOverride(
+        sourceFlow: Any,
+        flowClass: Class<*>,
+        classLoader: ClassLoader,
+        preferences: SharedPreferences,
+    ): Any = java.lang.reflect.Proxy.newProxyInstance(
+        classLoader,
+        arrayOf(flowClass),
+    ) { _, method, args ->
+        val invocationArgs = args ?: emptyArray()
+        if (method.name != "collect" || invocationArgs.isEmpty()) {
+            return@newProxyInstance method.invoke(sourceFlow, *invocationArgs)
+        }
+        val originalCollector = invocationArgs[0] ?: return@newProxyInstance method.invoke(
+            sourceFlow,
+            *invocationArgs,
+        )
+        val collectorClass = method.parameterTypes.firstOrNull()
+            ?: return@newProxyInstance method.invoke(sourceFlow, *invocationArgs)
+        val forwardingCollector = java.lang.reflect.Proxy.newProxyInstance(
+            collectorClass.classLoader ?: classLoader,
+            arrayOf(collectorClass),
+        ) { _, collectorMethod, collectorArgs ->
+            val forwardedArgs = collectorArgs?.copyOf() ?: emptyArray()
+            if (collectorMethod.name == "emit" && forwardedArgs.isNotEmpty() &&
+                isNotificationFodPositionLimitRemoved(preferences)
+            ) {
+                forwardedArgs[0] = false
+            }
+            collectorMethod.invoke(originalCollector, *forwardedArgs)
+        }
+        method.invoke(sourceFlow, forwardingCollector, *invocationArgs.drop(1).toTypedArray())
     }
 
     /**
@@ -10634,37 +10889,59 @@ class HyperSystemUiModule : XposedModule() {
     ): Boolean = if (!ModuleSafetyRuntime.allows(SafetySection.GESTURE_HANDLE)) false else runCatching {
         val handleClass = classLoader.loadClass("com.android.systemui.navigationbar.gestural.NavigationHandle")
         val onDraw = handleClass.getDeclaredMethod("onDraw", Canvas::class.java)
+        val material = GestureHandleBlurMaterial(preferences)
+        fun draw(chain: Chain, rotated: Boolean): Any? {
+            val handle = chain.thisObject as View
+            gestureMaterialOverlays.remove(handle)?.let { (it.parent as? ViewGroup)?.removeView(it) }
+            if (preferences.getBoolean(KEY_HIDE_GLOBAL_GESTURE_HANDLE, false)) {
+                material.clear(handle)
+                return null
+            }
+            val blur = GestureHandleBlurSettings.forDraw(preferences)
+            if (!blur.enabled) material.clear(handle)
+            if (preferences.getBoolean(KEY_GESTURE_HANDLE_CUSTOM_ENABLED, false)) {
+                drawCustomGestureHandle(
+                    handle, chain.getArg(0) as Canvas, GESTURE_HANDLE_STYLE_DEFAULT,
+                    preferences, material, blur, rotated,
+                )
+                return null
+            }
+            if (!blur.enabled) return chain.proceed()
+
+            // SystemUI computes both press animation and rotation during onDraw. It updates
+            // the same RectF in place. Draw the backdrop before the tint: the platform blur
+            // drawable clears the window pixels inside the pill with PorterDuff.SRC.
+            val paint = readInheritedField(handle, "mPaint") as? Paint
+            val bounds = readInheritedField(handle, if (rotated) "mTmpBoundsRectF" else "mLastPillRect") as? RectF
+            if (paint == null || bounds == null) {
+                material.clear(handle)
+                return chain.proceed()
+            }
+            val canvas = chain.getArg(0) as Canvas
+            val savedAlpha = paint.alpha
+            try {
+                paint.alpha = 0
+                val result = chain.proceed()
+                val corner = (readInheritedField(handle, if (rotated) "mRadius" else "mLastPillRadius") as? Number)
+                    ?.toFloat() ?: minOf(bounds.width(), bounds.height()) / 2f
+                material.draw(handle, canvas, bounds, corner, blur.blur)
+                paint.alpha = blur.opacity * 255 / 100
+                canvas.drawRoundRect(bounds, corner, corner, paint)
+                return result
+            } finally {
+                paint.alpha = savedAlpha
+            }
+        }
         hook(onDraw)
             .setExceptionMode(ExceptionMode.PROTECTIVE)
             .setId("global-gesture-handle:hidden")
-            .intercept { chain ->
-                val handle = chain.thisObject as View
-                if (preferences.getBoolean(KEY_HIDE_GLOBAL_GESTURE_HANDLE, false)) {
-                    gestureMaterialOverlays.remove(handle)?.let { (it.parent as? ViewGroup)?.removeView(it) }
-                    null
-                } else {
-                    val customEnabled = preferences.getBoolean(KEY_GESTURE_HANDLE_CUSTOM_ENABLED, false)
-                    if (!customEnabled) {
-                        gestureMaterialOverlays.remove(handle)?.let { (it.parent as? ViewGroup)?.removeView(it) }
-                        chain.proceed()
-                    } else {
-                        drawCustomGestureHandle(
-                            handle,
-                            chain.getArg(0) as Canvas,
-                            GESTURE_HANDLE_STYLE_DEFAULT,
-                            classLoader,
-                            preferences,
-                        )
-                        null
-                    }
-                }
-            }
+            .intercept { chain -> draw(chain, rotated = false) }
         runCatching {
             hook(handleClass.getDeclaredMethod("onAttachedToWindow"))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("global-gesture-handle:material")
                 .intercept { chain ->
-                    chain.proceed()
+                    chain.proceed().also { material.attach(chain.thisObject as View) }
                 }
         }
         runCatching {
@@ -10673,6 +10950,7 @@ class HyperSystemUiModule : XposedModule() {
                 .setId("global-gesture-handle:material-detach")
                 .intercept { chain ->
                     val handle = chain.thisObject as View
+                    material.detach(handle)
                     gestureMaterialOverlays.remove(handle)?.let { overlay ->
                         (overlay.parent as? ViewGroup)?.removeView(overlay)
                     }
@@ -10689,28 +10967,7 @@ class HyperSystemUiModule : XposedModule() {
             hook(rotatedClass.getDeclaredMethod("onDraw", Canvas::class.java))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("global-gesture-handle:rotated-hidden")
-                .intercept { chain ->
-                    val handle = chain.thisObject as View
-                    if (preferences.getBoolean(KEY_HIDE_GLOBAL_GESTURE_HANDLE, false)) {
-                        gestureMaterialOverlays.remove(handle)?.let { (it.parent as? ViewGroup)?.removeView(it) }
-                        null
-                    } else {
-                        val customEnabled = preferences.getBoolean(KEY_GESTURE_HANDLE_CUSTOM_ENABLED, false)
-                        if (!customEnabled) {
-                            gestureMaterialOverlays.remove(handle)?.let { (it.parent as? ViewGroup)?.removeView(it) }
-                            chain.proceed()
-                        } else {
-                            drawCustomGestureHandle(
-                                handle,
-                                chain.getArg(0) as Canvas,
-                                GESTURE_HANDLE_STYLE_DEFAULT,
-                                classLoader,
-                                preferences,
-                            )
-                            null
-                        }
-                    }
-                }
+                .intercept { chain -> draw(chain, rotated = true) }
         }
         true
     }.onFailure { error ->
@@ -10773,45 +11030,67 @@ class HyperSystemUiModule : XposedModule() {
         handle: View,
         canvas: Canvas,
         style: Int,
-        classLoader: ClassLoader,
         preferences: SharedPreferences,
+        material: GestureHandleBlurMaterial,
+        blur: GestureHandleBlurSettings,
+        rotated: Boolean,
     ) {
-        // Reapply material parameters while drawing so slider changes take effect on
-        // the existing SystemUI view without waiting for a new attachment.
-        // The current customization page controls geometry and opacity only. Remove
-        // any legacy material layer left by older preference versions.
-        gestureMaterialOverlays.remove(handle)?.let { (it.parent as? ViewGroup)?.removeView(it) }
         val density = handle.resources.displayMetrics.density
         val hookMask = preferences.getInt(KEY_GESTURE_HANDLE_HOOK_MASK, GESTURE_HANDLE_HOOK_LENGTH or GESTURE_HANDLE_HOOK_HEIGHT or GESTURE_HANDLE_HOOK_BOTTOM or GESTURE_HANDLE_HOOK_OPACITY)
-        val stockWidth = runCatching { handle.javaClass.getMethod("getHandleDrawWidth").invoke(handle) as Number }.getOrNull()?.toFloat()
-            ?: 120f * density
-        val stockHeight = runCatching { handle.javaClass.getMethod("getPillRadius").invoke(handle) as Number }.getOrNull()?.toFloat()?.times(2f)
-            ?: 5f * density
-        val width = if (hookMask and GESTURE_HANDLE_HOOK_LENGTH != 0) {
+        val oriented = blur.enabled && rotated
+        val rotation = if (oriented) readField(handle, "mDeltaRotation") as? Int else null
+        val length = if (hookMask and GESTURE_HANDLE_HOOK_LENGTH != 0) {
             preferences.getFloat(KEY_GESTURE_HANDLE_LENGTH, 120f).coerceIn(40f, 240f) * density
-        } else stockWidth
-        val height = if (hookMask and GESTURE_HANDLE_HOOK_HEIGHT != 0) {
+        } else if (oriented) {
+            (readField(handle, "mWidth") as? Number)?.toFloat() ?: 120f * density
+        } else {
+            runCatching { handle.javaClass.getMethod("getHandleDrawWidth").invoke(handle) as Number }
+                .getOrNull()?.toFloat() ?: 120f * density
+        }
+        val thickness = if (hookMask and GESTURE_HANDLE_HOOK_HEIGHT != 0) {
             preferences.getFloat(KEY_GESTURE_HANDLE_HEIGHT, 5f).coerceIn(1f, 24f) * density
-        } else stockHeight
-        val left = (handle.width - width) / 2f
+        } else if (blur.enabled) {
+            // getPillRadius() is still zero when the stock onDraw has never run.
+            (readInheritedField(handle, "mRadius") as? Number)?.toFloat()?.times(2f) ?: 5f * density
+        } else {
+            runCatching { handle.javaClass.getMethod("getPillRadius").invoke(handle) as Number }
+                .getOrNull()?.toFloat()?.times(2f) ?: 5f * density
+        }
         val bottom = if (hookMask and GESTURE_HANDLE_HOOK_BOTTOM != 0) {
             preferences.getFloat(KEY_GESTURE_HANDLE_BOTTOM, 6f).coerceIn(0f, 48f) * density
+        } else if (oriented) {
+            (readInheritedField(handle, "mBottom") as? Number)?.toFloat() ?: 0f
         } else gestureHandleBottom(handle)
-        val top = handle.height - bottom - height
-        val radius = height / 2f
+        val press = if (blur.enabled && !rotated) readField(handle, "mPressAnimator") else null
+        val vertical = rotation == 1 || rotation == 3
+        val width = if (vertical) thickness else length * (readField(press, "mWidthScale") as? Float ?: 1f)
+        val height = if (vertical) length else thickness * (readField(press, "mHeightScale") as? Float ?: 1f)
+        val left = when (rotation) {
+            1 -> bottom
+            3 -> handle.width - bottom - width
+            else -> (handle.width - width) / 2f
+        }
+        val top = if (vertical) {
+            val location = IntArray(2)
+            handle.getLocationOnScreen(location)
+            (handle.height - height - location[1]) / 2f
+        } else handle.height - bottom - (thickness + height) / 2f
+        val radius = if (vertical) width / 2f else height / 2f
+        if (blur.enabled) {
+            material.draw(handle, canvas, RectF(left, top, left + width, top + height), radius, blur.blur)
+        }
         val color = if (style == GESTURE_HANDLE_STYLE_PURE) {
             preferences.getInt(KEY_GESTURE_HANDLE_COLOR, Color.WHITE)
         } else {
             currentGestureHandleColor(handle)
         }
-        // Keep a translucent adaptive-color fallback visible when a vendor build does
-        // not render the backdrop source layer. The independent material overlay still
-        // supplies blur/glass effects on builds that support those APIs.
-        val opacity = if (style == GESTURE_HANDLE_STYLE_PURE) 255 else if (
-            hookMask and GESTURE_HANDLE_HOOK_OPACITY != 0
-        ) {
-            preferences.getInt(KEY_GESTURE_HANDLE_OPACITY, 100).coerceIn(0, 100) * 255 / 100
-        } else 255
+        val opacity = when {
+            blur.enabled -> blur.opacity * 255 / 100
+            style == GESTURE_HANDLE_STYLE_PURE -> 255
+            hookMask and GESTURE_HANDLE_HOOK_OPACITY != 0 ->
+                preferences.getInt(KEY_GESTURE_HANDLE_OPACITY, 100).coerceIn(0, 100) * 255 / 100
+            else -> 255
+        }
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             this.color = Color.argb(opacity, Color.red(color), Color.green(color), Color.blue(color))
             this.style = Paint.Style.FILL
@@ -11152,17 +11431,31 @@ class HyperSystemUiModule : XposedModule() {
         }.onFailure { btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "Heads-up soft glass hooks unavailable", it) }
     }
 
+    private fun dispatchMultiAppVolumeClass(
+        loadedClass: Class<*>,
+        preferences: SharedPreferences,
+        volumeHook: Os4100MultiAppVolumeHook,
+    ) {
+        when (loadedClass.name) {
+            VOLUME_PANEL_CONTROLLER_CLASS, VOLUME_COLUMN_CLASS,
+            "com.android.systemui.miui.volume.MiuiVolumeDialogRes" ->
+                volumeHook.onPluginClassLoaded(loadedClass, preferences)
+        }
+    }
+
     private fun installCornerRadiusHooks(preferences: SharedPreferences) {
         controlCenterRadiusRuntime = ControlCenterRadiusRuntimeSettings(preferences)
+        // Accessing the lazy delegate inside loadClass can deadlock SystemUI at startup.
+        val volumeHook = os4100MultiAppVolumeHook
         // MIUI loads its Control Center implementation through a plugin class loader.
         // Discover target classes at the point that loader resolves them.
         addClassLoadGuard { loadedClass ->
-            // Both targets are miui.* classes. Boot-classpath loads dominate plugin
-            // startup; they must not touch the synchronized target sets below.
-            if (loadedClass.name.startsWith("miui.")) {
-                installLoadedCornerRadiusHook(loadedClass, preferences)
-                installLoadedVolumePanelHook(loadedClass, preferences)
+            val name = loadedClass.name
+            if (name.startsWith("miui.")) {
+                if (name in CORNER_DISCOVERY_TARGETS) installLoadedCornerRadiusHook(loadedClass, preferences)
+                if (name in VOLUME_DISCOVERY_TARGETS) installLoadedVolumePanelHook(loadedClass, preferences)
             }
+            dispatchMultiAppVolumeClass(loadedClass, preferences, volumeHook)
         }
 
         if (ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) hook(View::class.java.getMethod("setBackground", Drawable::class.java))
@@ -11318,6 +11611,22 @@ class HyperSystemUiModule : XposedModule() {
         preferences: SharedPreferences,
     ) {
         if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
+        // The clock material picker has its own visibility gate, separate from wallpaper filters.
+        runCatching {
+            val template = classLoader.loadClass("com.miui.keyguard.editor.edit.base.BaseTemplateView")
+            val method = template.getDeclaredMethod("isGlassDisabled")
+            check(method.returnType == Boolean::class.javaPrimitiveType)
+            hookDeoptimized(method)
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("editor-clock-glass-wallpaper-limit")
+                .intercept { chain ->
+                    if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false) &&
+                        isDynamicClockWallpaper(editorWallpaperType(chain.thisObject, requireAllInOne = false))
+                    ) false else chain.proceed()
+                }
+        }.onFailure { error ->
+            HookModuleLogger.log(this, Log.DEBUG, TAG, "Clock glass picker hook unavailable", error)
+        }
         runCatching {
             val companionClass = classLoader.loadClass(
                 "com.miui.keyguard.editor.utils.Wallpaper\$Companion",
@@ -11337,7 +11646,7 @@ class HyperSystemUiModule : XposedModule() {
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .setId("editor-video-wallpaper-glass-support-${method.name}")
                     .intercept { chain ->
-                        if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false)) true
+                        if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false)) true
                         else chain.proceed()
                     }
             }
@@ -11360,7 +11669,7 @@ class HyperSystemUiModule : XposedModule() {
                     .setId("editor-glass-wallpaper-filter-support")
                     .intercept { chain ->
                         val resourceType = chain.getArg(0) as? String
-                        if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
+                        if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false) &&
                             isDynamicWallpaperResourceType(resourceType)
                         ) true else chain.proceed()
                     }
@@ -11370,8 +11679,8 @@ class HyperSystemUiModule : XposedModule() {
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("editor-preserve-glass-filter-on-dynamic-wallpaper")
                 .intercept { chain ->
-                    if (preferences.getBoolean(KEY_REMOVE_CLOCK_MATERIAL_LIMIT, false) &&
-                        shouldKeepGlassEnabled(chain.thisObject)
+                    if (preferences.getBoolean(CLOCK_GLASS_LIMIT_KEY, false) &&
+                        isDynamicWallpaperResourceType(editorWallpaperType(chain.thisObject, requireAllInOne = true))
                     ) null else chain.proceed()
                 }
             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Installed dynamic-wallpaper Glass filter preservation hook")
@@ -11380,21 +11689,17 @@ class HyperSystemUiModule : XposedModule() {
         }
     }
 
-    private fun shouldKeepGlassEnabled(target: Any?): Boolean = runCatching {
-        val view = target ?: return@runCatching false
-        val config = view.javaClass.getMethod("getTemplateConfig").invoke(view) ?: return@runCatching false
-        val lockscreen = config.javaClass.getMethod("getLockscreenInfo").invoke(config) ?: return@runCatching false
-        val clock = lockscreen.javaClass.getMethod("getClockInfo").invoke(lockscreen) ?: return@runCatching false
-        val templateId = clock.javaClass.getMethod("getTemplateId").invoke(clock) as? String ?: return@runCatching false
-        if (templateId != "all_in_one" && !templateId.startsWith("all_in_one_")) return@runCatching false
-        val wallpaper = lockscreen.javaClass.getMethod("getWallpaperInfo").invoke(lockscreen) ?: return@runCatching false
-        val resourceType = wallpaper.javaClass.getMethod("getResourceType").invoke(wallpaper) as? String
-            ?: return@runCatching false
-        val type = resourceType.trim().lowercase()
-        type.isNotEmpty() && type !in setOf("image", "gallery") &&
-            (type in setOf("video", "dynamic", "live", "live_photo", "livephoto", "super", "super_wallpaper", "superwallpaper", "depth", "depth_video") ||
-                type.contains("video") || type.contains("super"))
-    }.getOrDefault(false)
+    private fun editorWallpaperType(target: Any?, requireAllInOne: Boolean): String? = runCatching {
+        val config = target?.javaClass?.getMethod("getTemplateConfig")?.invoke(target) ?: return@runCatching null
+        val lockscreen = config.javaClass.getMethod("getLockscreenInfo").invoke(config) ?: return@runCatching null
+        if (requireAllInOne) {
+            val clock = lockscreen.javaClass.getMethod("getClockInfo").invoke(lockscreen) ?: return@runCatching null
+            val id = clock.javaClass.getMethod("getTemplateId").invoke(clock) as? String ?: return@runCatching null
+            if (id != "all_in_one" && !id.startsWith("all_in_one_")) return@runCatching null
+        }
+        val wallpaper = lockscreen.javaClass.getMethod("getWallpaperInfo").invoke(lockscreen) ?: return@runCatching null
+        wallpaper.javaClass.getMethod("getResourceType").invoke(wallpaper) as? String
+    }.getOrNull()
 
     private fun isDynamicWallpaperResourceType(resourceType: String?): Boolean {
         val type = resourceType?.trim()?.lowercase().orEmpty()
@@ -11621,6 +11926,7 @@ class HyperSystemUiModule : XposedModule() {
         }
         runCatching { installLoadedVolumePanelHook(classLoader.loadClass("com.android.systemui.miui.volume.Util"), preferences) }
         runCatching { installLoadedVolumePanelHook(classLoader.loadClass(MI_BACKGROUND_STYLE_CLASS), preferences) }
+        os4100MultiAppVolumeHook.installKnown(classLoader, preferences)
     }
 
     /**
@@ -12897,7 +13203,6 @@ class HyperSystemUiModule : XposedModule() {
         private const val BIG_CLOCK_WIDTH_ENVELOPE_MULTIPLIER = 4
         private val bigClockWidthCalculationDepth = ThreadLocal.withInitial { 0 }
         private const val CLOCK_EFFECT_OVERLAY = 2
-        private const val CLOCK_EFFECT_GLASS = 5
         private const val DYNAMIC_ISLAND_BACKGROUND_CLASS = "miui.systemui.dynamicisland.DynamicIslandBackgroundView"
         private const val DYNAMIC_ISLAND_BASE_CONTENT_CLASS =
             "miui.systemui.dynamicisland.window.content.DynamicIslandBaseContentView"
@@ -13103,7 +13408,6 @@ class HyperSystemUiModule : XposedModule() {
         private const val KEY_MINI_PLAYER_SOFT_GLASS_LUMINANCE = "mini_player_soft_glass_luminance"
         private const val KEY_KEEP_SOFT_GLASS_AFTER_GLOBAL_THEME =
             "keep_soft_glass_after_global_theme"
-        private const val KEY_REMOVE_CLOCK_MATERIAL_LIMIT = "remove_clock_material_limit"
         private const val KEY_HIDE_STATUS_BAR_WIFI_STANDARD = "hide_status_bar_wifi_standard"
         private const val KEY_HIDE_STATUS_BAR_CLOCK_TEXT = "hide_status_bar_clock_text"
         private const val KEY_HIDE_STATUS_BAR_NETWORK_ACTIVITY = "hide_status_bar_network_activity"
@@ -13252,6 +13556,7 @@ class HyperSystemUiModule : XposedModule() {
             WeakHashMap<View, LockscreenMusicLockscreenController>(),
         )
         private val lockscreenNotificationWakeFlows = mutableListOf<WeakReference<Any>>()
+        private val fodEnrollmentFlowOverrides = WeakHashMap<Any, Any>()
         private var lockscreenNotificationWakeGeneration = 0
         private var lockscreenNotificationPreferenceListener:
             SharedPreferences.OnSharedPreferenceChangeListener? = null
@@ -13259,6 +13564,23 @@ class HyperSystemUiModule : XposedModule() {
         private val focusMaterialApplying = ThreadLocal<Boolean>()
         private val normalNotificationGlassParamsCache =
             WeakHashMap<Resources, MutableMap<String, FloatArray>>()
+        // Filter before touching synchronized installation sets. Unrelated classes must
+        // never be retained by volumePanelHookedClasses for the lifetime of SystemUI.
+        private val CORNER_DISCOVERY_TARGETS = setOf(
+            TOP_BUTTONS_CLASS, MEDIA_PANEL_CLASS, DEVICE_CENTER_ENTRY, SLIDER_VIEW_HOLDER_CLASS,
+            BRIGHTNESS_PANEL_SLIDER_DELEGATE_CLASS, SECONDARY_VOLUME_PANEL_CLASS,
+            "miui.systemui.controlcenter.panel.main.media.MediaPlayerController\$MediaPlayerViewHolder",
+            SECONDARY_PANEL_CONTROLLER_BASE_CLASS, MI_BACKGROUND_STYLE_CLASS,
+        )
+        private val VOLUME_DISCOVERY_TARGETS = setOf(
+            MI_BACKGROUND_STYLE_CLASS, VOLUME_PANEL_CONTROLLER_CLASS,
+            "com.android.systemui.miui.volume.Util",
+            "com.android.systemui.miui.volume.MiuiVolumeDialogView",
+            "com.android.systemui.miui.volume.MiuiVolumeSeekBar",
+        )
+        private val GLOBAL_ACTION_DISCOVERY_TARGETS = setOf(
+            GLOBAL_ACTIONS_PLUGIN_CLASS, GLOBAL_ACTIONS_COMPONENT_CLASS, GLOBAL_ACTIONS_IMPL_CLASS, COMMAND_QUEUE_CLASS,
+        )
         private val controlCenterMaterialHits = Collections.synchronizedSet(mutableSetOf<String>())
         private val focusMaterialEnforcementHits = Collections.synchronizedSet(mutableSetOf<String>())
         private val controlCenterRootDispatchHookedClasses =

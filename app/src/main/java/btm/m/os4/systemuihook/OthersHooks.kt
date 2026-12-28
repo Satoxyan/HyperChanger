@@ -4,6 +4,8 @@ package btm.m.os4.systemuihook
 
 import android.content.Context
 import android.app.Activity
+import android.app.Application
+import android.app.Instrumentation
 import android.animation.ValueAnimator
 import android.content.Intent
 import android.content.SharedPreferences
@@ -29,9 +31,16 @@ import btm.m.os4.systemuihook.joyose.JoyoseHooks
 import btm.m.os4.systemuihook.privacy.PreinstalledPrivacyHooks
 import io.github.libxposed.api.XposedInterface.ExceptionMode
 import io.github.libxposed.api.XposedInterface.HookBuilder
+import io.github.libxposed.api.XposedInterface.HookHandle
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
 import java.lang.reflect.Executable
+import java.lang.reflect.Modifier
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.MulticastSocket
+import java.net.NetworkInterface
+import java.net.SocketAddress
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.LinkedHashMap
@@ -56,6 +65,7 @@ internal class OthersHooks(
     @Volatile private var cachedModuleLabel: String? = null
     private val rearMiniPlayerHooks by lazy { RearMiniPlayerHooks(module) }
     private val rearMusicWhitelistHooks by lazy { RearMusicWhitelistHooks(module, hookDeoptimized, logTag) }
+    private val rearScreenLyricsHooks by lazy { RearScreenLyricsHooks(module, hookDeoptimized, logTag) }
     private val screenshotHooks by lazy { ScreenshotHooks(module, hookDeoptimized, logTag) }
     private val miSmartCardHooks by lazy { MiSmartCardHooks(module, hookDeoptimized) }
     private val contactsDialerHooks by lazy { ContactsDialerHooks(module, hookDeoptimized, logTag) }
@@ -83,7 +93,17 @@ internal class OthersHooks(
     fun installSettingsTitleBarBlurHooks(param: PackageLoadedParam, preferences: SharedPreferences) =
         settingsTitleBarBlurHooks.install(param, preferences)
 
+    private val sogouImeXiaomiHooks by lazy { SogouImeXiaomiHooks(module, hookDeoptimized) }
+
+    fun installSogouImeXiaomiHooks(param: PackageLoadedParam, preferences: SharedPreferences) =
+        sogouImeXiaomiHooks.install(param, preferences)
+
     private val settingsLayoutHooks by lazy { SettingsLayoutHooks(module, hookDeoptimized) }
+
+    private val stackedSignalSettingsHook by lazy { Os4100StackedSignalSettingsHook(module, logTag) }
+
+    fun installSettingsStackedSignalStyleHook(classLoader: ClassLoader, preferences: SharedPreferences) =
+        stackedSignalSettingsHook.install(classLoader, preferences)
 
     fun installSettingsDualPaneHooks(param: PackageLoadedParam, preferences: SharedPreferences) =
         settingsLayoutHooks.installDualPane(param, preferences)
@@ -94,8 +114,8 @@ internal class OthersHooks(
     fun installPortalHooks(classLoader: ClassLoader, preferences: SharedPreferences) =
         portalHooks.install(classLoader, preferences)
 
-    fun installSidebarHooks(classLoader: ClassLoader, preferences: SharedPreferences) =
-        sidebarHooks.install(classLoader, preferences)
+    fun installSidebarHooks(param: PackageLoadedParam, preferences: SharedPreferences) =
+        sidebarHooks.install(param.defaultClassLoader, preferences, param.applicationInfo)
 
     fun installSidebarAppearanceHooks(classLoader: ClassLoader, preferences: SharedPreferences) =
         sidebarAppearanceHooks.install(classLoader, preferences)
@@ -363,7 +383,6 @@ internal class OthersHooks(
             if (packageName == "com.tencent.mm") {
                 // Avatar tuning is independent from the optional custom bottom bar.
                 btm.m.liquidglass.hook.WeChatAvatarRadiusHooks.install(module, param.defaultClassLoader)
-                btm.m.liquidglass.hook.WeChatChatHooks.install(module, param.defaultClassLoader, prefs)
             }
             if (packageName == "com.mi.health" && ScopedSettings.getBoolean(
                     prefs,
@@ -378,7 +397,7 @@ internal class OthersHooks(
                     btm.m.os4.systemuihook.HookModuleLogger.log(module, Log.ERROR, logTag, "Could not install Xiaomi Health watch-face trial hook", error)
                 }
             }
-            if (!ScopedSettings.getBoolean(prefs, packageName, ScopedSettings.KEY_ENABLED, true)) return
+            if (!ScopedSettings.getBoolean(prefs, packageName, ScopedSettings.KEY_ENABLED, ScopedSettings.DEFAULT_BAR_ENABLED)) return
             val style = ScopedSettings.getString(prefs, packageName, NavigationStyle.PREFERENCE_KEY, NavigationStyle.DEFAULT_VALUE)
             val label = ScopedSettings.getLabelMode(prefs, packageName, LabelMode.DEFAULT_VALUE)
             val color = ScopedSettings.getString(prefs, packageName, ScopedSettings.KEY_COLOR_MODE, AppColorMode.DEFAULT_VALUE)
@@ -426,6 +445,11 @@ internal class OthersHooks(
     fun installAirDropForceEnableHooks(param: PackageLoadedParam) {
         val preferences = module.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
         if (!preferences.getBoolean(KEY_AIRDROP_FORCE_ENABLE, false)) return
+        if (Application.getProcessName() == param.packageName) {
+            runCatching { installMiShareMdnsHook() }.onFailure {
+                HookModuleLogger.log(module, Log.WARN, logTag, "Could not install MiShare mDNS hook", it)
+            }
+        }
         installAirDropDeviceProfileHooks()
         val availability = param.defaultClassLoader.loadClass(AIRDROP_AVAILABILITY_CLASS)
         listOf("c", "e").forEach { methodName ->
@@ -446,6 +470,32 @@ internal class OthersHooks(
             .setId("hyperchanger:airdrop-force-enable:cta")
             .intercept { true }
         btm.m.os4.systemuihook.HookModuleLogger.log(module, Log.INFO, logTag, "Installed MiShare AirDrop availability hooks in ${param.packageName}")
+    }
+
+    // RawMdnsBrowser joins on xos0 but sends its PTR query to an unscoped ff02::fb.
+    // A multicast membership alone does not select the outgoing multicast interface.
+    private fun installMiShareMdnsHook() {
+        val mdns = InetAddress.getByName("ff02::fb")
+        val join = MulticastSocket::class.java.getDeclaredMethod(
+            "joinGroup", SocketAddress::class.java, NetworkInterface::class.java,
+        )
+        hookDeoptimized(join).setExceptionMode(ExceptionMode.PROTECTIVE)
+            .setId("hyperchanger:mishare:xos-mdns")
+            .intercept { chain ->
+                val result = chain.proceed()
+                val group = chain.getArg(0) as? InetSocketAddress ?: return@intercept result
+                val nic = chain.getArg(1) as? NetworkInterface ?: return@intercept result
+                val socket = chain.thisObject as? MulticastSocket ?: return@intercept result
+                if (nic.name == "xos0" && group.port == 5353 && group.address == mdns && socket.localPort == 5353) {
+                    runCatching {
+                        socket.networkInterface = nic
+                        socket.timeToLive = 255
+                    }.onFailure {
+                        HookModuleLogger.log(module, Log.WARN, logTag, "Could not configure MiShare xos0 multicast", it)
+                    }
+                }
+                result
+            }
     }
 
     /**
@@ -506,6 +556,64 @@ internal class OthersHooks(
                     }
             }
         HookModuleLogger.log(module, Log.INFO, logTag, "Installed process-local GMS feature unlock hooks in ${param.packageName}")
+        if (Application.getProcessName() == param.packageName) {
+            installQuickShareProviderHook(param.packageName)
+        }
+    }
+
+    private fun installQuickShareProviderHook(packageName: String) {
+        // Nearby can assemble its provider set before Application.onCreate.
+        val entry = Instrumentation::class.java.getDeclaredMethod(
+            "newApplication", ClassLoader::class.java, String::class.java, Context::class.java,
+        )
+        val attempted = java.util.concurrent.atomic.AtomicBoolean()
+        module.hook(entry).setExceptionMode(ExceptionMode.PROTECTIVE)
+            .setId("hyperchanger:quick-share:application")
+            .intercept { chain ->
+                val context = chain.getArg(2) as? Context
+                val loader = chain.getArg(0) as? ClassLoader
+                if (context?.packageName == packageName && loader != null && attempted.compareAndSet(false, true)) {
+                    runCatching { enableQuickShareProviderFlags(context, loader) }.onFailure {
+                        HookModuleLogger.log(module, Log.WARN, logTag, "Could not install Quick Share provider hooks", it)
+                    }
+                }
+                chain.proceed()
+            }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun enableQuickShareProviderFlags(context: Context, loader: ClassLoader) {
+        val pm = context.packageManager
+        // These obfuscated getters were verified in the 26.50.31 (260400) base DEX only.
+        if (pm.getPackageInfo(context.packageName, 0).longVersionCode != 265031035L) return
+        val mosey = "com.google.android.mosey"
+        val query = Intent("com.google.android.nearby.SHARING_PROVIDER").setPackage(mosey)
+        if (pm.queryIntentServices(query, 0).none {
+                val service = it.serviceInfo
+                service != null && service.packageName == mosey && service.enabled && service.exported
+            }) {
+            HookModuleLogger.log(module, Log.INFO, logTag, "No Quick Share extension provider found")
+            return
+        }
+        // Only enable provider discovery and binding. GMS still validates the service
+        // and owns user consent, visibility, transfers and all failure callbacks.
+        val flags = listOf(
+            loader.loadClass("knkq").getDeclaredMethod("r"), // 45802344, estp.run
+            loader.loadClass("knkr").getDeclaredMethod("e"), // 45704091, NearbySharingChimeraService
+        )
+        if (flags.any { !Modifier.isStatic(it.modifiers) || it.returnType != Boolean::class.javaPrimitiveType }) return
+        val handles = mutableListOf<HookHandle>()
+        try {
+            for (flag in flags) {
+                handles += hookDeoptimized(flag).setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .setId("hyperchanger:quick-share:provider:${flag.name}")
+                    .intercept { true }
+            }
+        } catch (error: Throwable) {
+            handles.asReversed().forEach { runCatching { it.unhook() } }
+            throw error
+        }
+        HookModuleLogger.log(module, Log.INFO, logTag, "Enabled Quick Share extension discovery and binding")
     }
 
     /**
@@ -753,8 +861,43 @@ internal class OthersHooks(
         }
     }
 
+    private fun installLegacyVolumeEntryHook(loader: ClassLoader, prefs: SharedPreferences) {
+        if (!ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) return
+        runCatching {
+            val controller = loader.loadClass("com.miui.misound.playervolume.a")
+            if (controller.declaredFields.none {
+                    it.type.name == "com.miui.misound.playervolume.MediaVolumePageView"
+                }
+            ) return
+            // MiSound moved showFloatButtonView from z() to A() between these builds.
+            // Match the adjacent ImageView helper too, since z() now opens the full panel.
+            val (showName, callerName) = when {
+                controller.declaredMethods.any { it.name == "B" && it.parameterTypes.contentEquals(arrayOf(ImageView::class.java)) } ->
+                    "A" to "C" // 261013
+                controller.declaredMethods.any { it.name == "A" && it.parameterTypes.contentEquals(arrayOf(ImageView::class.java)) } ->
+                    "z" to "B" // 260903
+                else -> return
+            }
+            val show = controller.getDeclaredMethod(showName)
+            val caller = controller.getDeclaredMethod(callerName)
+            if (show.returnType != Void.TYPE || caller.returnType != Void.TYPE) return
+            hookDeoptimized(show)
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("hyperchanger:misound-volume-entry")
+                .intercept { chain ->
+                    if (prefs.getBoolean(KEY_OS4100_MULTI_APP_VOLUME_OPT, false) &&
+                        prefs.getBoolean(KEY_OS4100_HIDE_VOLUME_ENTRY, true)
+                    ) null else chain.proceed()
+                }
+            module.deoptimize(caller)
+        }.onFailure { error ->
+            HookModuleLogger.log(module, Log.WARN, logTag, "MiSound volume entry hook unavailable", error)
+        }
+    }
+
     /** Sound effect support for com.miui.misound: unlock BOSE and rebrand its badge. */
     fun installSoundEffectHooks(loader: ClassLoader, prefs: SharedPreferences) {
+        installLegacyVolumeEntryHook(loader, prefs)
         val nativeBosePrefs = module.getRemotePreferences(NATIVE_BOSE_PREFERENCES)
         if (!isNativeBoseDevice(nativeBosePrefs)) {
             runCatching {
@@ -1040,6 +1183,9 @@ internal class OthersHooks(
 
     fun installMusicControlWhitelistHook(param: PackageLoadedParam, preferences: SharedPreferences) =
         rearMusicWhitelistHooks.install(param, preferences)
+
+    fun installRearScreenLyricsHooks(classLoader: ClassLoader, preferences: SharedPreferences) =
+        rearScreenLyricsHooks.install(classLoader, preferences)
 
     /** Virtually enables the same two gates as the root script, scoped to the three target apps. */
     fun installRearScreenAppWidgetUnlockHooks(classLoader: ClassLoader) {

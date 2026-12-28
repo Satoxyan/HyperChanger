@@ -290,6 +290,16 @@
       false
     ],
     [
+      "多应用音量调整优化",
+      "多应用音量调整优化",
+      true
+    ],
+    [
+      "隐藏原版多应用音量入口",
+      "隐藏原版多应用音量入口",
+      true
+    ],
+    [
       "启用材质调整",
       "启用材质调整",
       true
@@ -314,6 +324,20 @@
       "玻璃模糊",
       false
     ]
+  ],
+  "DESKTOP_ICONS_AND_MATERIAL": [
+    ["自定义图标尺寸", "自定义图标尺寸", true]
+  ],
+  "DESKTOP_SHORTCUT_MENU": [
+    ["全屏背景模糊", "全屏背景模糊", true],
+    ["全屏背景压暗", "全屏背景压暗", true],
+    ["菜单背景材质", "菜单背景材质", true],
+    ["跟随全局柔光玻璃参数", "跟随全局柔光玻璃参数", true],
+    ["跟随桌面柔光玻璃参数", "跟随桌面柔光玻璃参数", true]
+  ],
+  "DESKTOP_RECENTS": [
+    ["多任务卡片圆角", "多任务卡片圆角", true],
+    ["多任务背景模糊", "多任务背景模糊", true]
   ],
   "DESKTOP": [
     [
@@ -750,7 +774,7 @@
     ],
     [
       "iosNotificationCenter",
-      "iOS 风格通知中心",
+      "沉浸通知中心",
       true
     ],
     [
@@ -1028,7 +1052,7 @@
   "IOS_NOTIFICATION_CENTER": [
     [
       "iosNotificationCenter",
-      "iOS 风格通知中心",
+      "沉浸通知中心",
       true
     ],
     [
@@ -1050,6 +1074,41 @@
       "iosNotificationShortcuts",
       "在通知中心添加锁屏快捷按钮",
       true
+    ],
+    [
+      "immersiveNotificationLowPowerMode",
+      "低功耗流畅模式",
+      true
+    ],
+    [
+      "immersiveNotificationLowPowerModeSummary",
+      "关闭下拉过渡时的多层离屏模糊与边缘折射着色器，显著降低 GPU 功耗并提升帧率稳定性。",
+      false
+    ],
+    [
+      "immersiveNotificationBlurIntensity",
+      "展开过渡模糊强度",
+      true
+    ],
+    [
+      "immersiveNotificationWallpaperDim",
+      "壁纸暗角遮罩强度",
+      true
+    ],
+    [
+      "immersiveNotificationSettleSpeed",
+      "回弹动画时长缩放",
+      true
+    ],
+    [
+      "immersiveNotificationCapsule",
+      "显示锁屏胶囊",
+      true
+    ],
+    [
+      "immersiveNotificationCapsuleSummary",
+      "在沉浸通知中心底部显示锁屏胶囊与歌词卡片，沿用锁屏胶囊的外观与材质设置。",
+      false
     ],
     [
       "iosNotificationShortcutsSummary",
@@ -1688,6 +1747,56 @@
       false
     ],
     [
+      "statusBarClockCustom",
+      "自定义状态栏时钟",
+      true
+    ],
+    [
+      "statusBarClockCustomHint",
+      "开启后由时钟格式控制显秒，关闭后恢复原有显秒设置。",
+      false
+    ],
+    [
+      "statusBarClockTwoLines",
+      "双排时钟",
+      true
+    ],
+    [
+      "statusBarClockFormat",
+      "状态栏时钟格式",
+      true
+    ],
+    [
+      "statusBarClockLayout",
+      "双排时钟调整",
+      true
+    ],
+    [
+      "statusBarClockFirstSize",
+      "第一行大小",
+      true
+    ],
+    [
+      "statusBarClockSecondSize",
+      "第二行大小",
+      true
+    ],
+    [
+      "statusBarClockLineGap",
+      "行间距",
+      true
+    ],
+    [
+      "statusBarClockAlignment",
+      "对齐方式",
+      true
+    ],
+    [
+      "statusBarClockPower",
+      "第二行显示功耗",
+      true
+    ],
+    [
       "statusBarSeconds",
       "状态栏显秒",
       true
@@ -2012,8 +2121,8 @@
       false
     ],
     [
-      "双排信号",
-      "双排信号",
+      "堆叠信号",
+      "堆叠信号",
       true
     ],
     [
@@ -2022,8 +2131,8 @@
       false
     ],
     [
-      "双排信号参数调整",
-      "双排信号参数调整",
+      "堆叠信号参数调整",
+      "堆叠信号参数调整",
       true
     ],
     [
@@ -2154,8 +2263,8 @@
   ],
   "STATUS_SIGNAL_TUNING": [
     [
-      "双排信号参数调整",
-      "双排信号参数调整",
+      "堆叠信号参数调整",
+      "堆叠信号参数调整",
       false
     ],
     [
@@ -7155,6 +7264,16 @@
       "统一侧边栏各卡片的材质",
       "统一侧边栏各卡片的材质",
       true
+    ],
+    [
+      "工具箱侧边栏启用柔光玻璃材质",
+      "工具箱侧边栏启用柔光玻璃材质",
+      true
+    ],
+    [
+      "工具箱侧边栏启用柔光玻璃材质说明",
+      "适配新版安全服务，为包含视频工具箱等功能的侧边栏重新加入柔光玻璃材质",
+      false
     ],
     [
       "自定义双列图标列间距",

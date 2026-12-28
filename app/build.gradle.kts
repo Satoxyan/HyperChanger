@@ -25,8 +25,8 @@ android {
         applicationId = "btm.m.os4.systemuihook"
         minSdk = 35
         targetSdk = 37
-        versionCode = 1020345
-        versionName = "1.2.3.6"
+        versionCode = 1020445
+        versionName = "1.2.4.6"
         buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
         ndk { abiFilters += "arm64-v8a" }
 
@@ -65,9 +65,26 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        prefab = true
     }
 
     packaging {
+        // avif-coder is installed on demand from the pinned runtime archive.
+        jniLibs.excludes += setOf(
+            "**/libaom.so",
+            "**/libcoder.so",
+            "**/libdav1d.so",
+            "**/libde265.so",
+            "**/libheif.so",
+            "**/libx265.so",
+        )
+        // tesseract4android is installed on demand from the pinned runtime archive.
+        jniLibs.excludes += setOf(
+            "**/libjpeg.so",
+            "**/libleptonica.so",
+            "**/libpngx.so",
+            "**/libtesseract.so",
+        )
         resources {
             merges += "META-INF/xposed/*"
             excludes += "**"
@@ -97,6 +114,9 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-material-android:0.9.5-rc03")
     implementation("top.yukonga.miuix.kmp:miuix-glass-android:0.9.5-rc03")
     implementation("io.github.kyant0:backdrop:2.0.0")
+    implementation("io.github.feice11:mochi-compose:0.3.0") {
+        exclude(group = "io.github.kyant0", module = "backdrop")
+    }
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("io.github.kyant0:shapes:1.2.0")
     implementation("org.jetbrains.compose.ui:ui:1.13.0-rc01")
@@ -108,8 +128,13 @@ dependencies {
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.graphics:graphics-shapes:1.1.0")
     implementation("com.google.zxing:core:3.5.3")
+    // Preserve auxiliary alpha planes on Apple HEIC foreground layers.
+    implementation("io.github.awxkee:avif-coder:2.2.0")
     implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
     implementation("org.luckypray:dexkit:2.2.0")
+    implementation("com.bytedance.android:shadowhook:2.0.1")
+    implementation("com.android.tools.smali:smali-dexlib2:3.0.9")
+    implementation("com.android.tools.build:apksig:8.7.3")
     implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
     implementation("io.github.proify.lyricon:subscriber:0.1.70")
     implementation("com.mocharealm.accompanist:lyrics-core:0.4.7")

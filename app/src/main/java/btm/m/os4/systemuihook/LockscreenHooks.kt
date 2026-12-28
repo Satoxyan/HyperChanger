@@ -18,8 +18,30 @@ internal class LockscreenHooks(
     private val logTag: String,
 ) {
     private val shortcutGestures = LockscreenShortcutGestureHooks(module, logTag)
+    private val curtainUnlock = LockscreenCurtainUnlockHooks(module, logTag)
     private val bottomGestureLine = LockscreenBottomGestureLineHook(module, logTag)
     private val clockCustom = LockscreenClockCustomHooks(module, logTag)
+    private val videoDepth = VideoDepthHooks(module)
+    private val clockGlass = LockscreenClockGlassHooks(module)
+    private val interactiveWallpaper = InteractiveWallpaperHooks(module)
+
+    private val interactiveEditor = InteractiveWallpaperEditorHooks(module)
+
+    fun installInteractiveEditor(classLoader: ClassLoader, preferences: SharedPreferences) {
+        interactiveEditor.install(classLoader, preferences)
+    }
+
+    fun installInteractiveWallpaper(classLoader: ClassLoader) {
+        interactiveWallpaper.install(classLoader)
+    }
+
+    fun installClockGlassHooks(classLoader: ClassLoader, preferences: SharedPreferences, editor: Boolean) {
+        clockGlass.install(classLoader, preferences, editor)
+    }
+
+    fun installVideoDepthHooks(classLoader: ClassLoader, preferences: SharedPreferences) {
+        videoDepth.install(classLoader, preferences)
+    }
 
     fun installClockCustomSystemUiHooks(classLoader: ClassLoader, preferences: SharedPreferences) {
         clockCustom.installSystemUi(classLoader, preferences)
@@ -36,6 +58,11 @@ internal class LockscreenHooks(
     fun installShortcutGestureHooks(classLoader: ClassLoader, preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
         shortcutGestures.install(classLoader, preferences)
+    }
+
+    fun installCurtainUnlockHooks(classLoader: ClassLoader, preferences: SharedPreferences) {
+        if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
+        curtainUnlock.install(classLoader, preferences)
     }
 
     fun installBottomGestureLineHooks(classLoader: ClassLoader, preferences: SharedPreferences) {
@@ -58,7 +85,7 @@ internal class LockscreenHooks(
             val controllerClass = classLoader.loadClass(KEYGUARD_INDICATION_CONTROLLER_CLASS)
             val rotateField = controllerClass.getDeclaredField("mRotateTextViewController")
                 .apply { isAccessible = true }
-            module.hook(controllerClass.getMethod("updateDeviceEntryIndication", Boolean::class.javaPrimitiveType))
+            module.hookDeoptimized(controllerClass.getMethod("updateDeviceEntryIndication", Boolean::class.javaPrimitiveType))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("lockscreen-hide-charging-text")
                 .intercept { chain ->

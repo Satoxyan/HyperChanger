@@ -14,7 +14,6 @@ import btm.m.liquidglass.NavigationScaleSettings
 import btm.m.liquidglass.NavigationCornerSettings
 import btm.m.liquidglass.ScopedSettings
 import btm.m.liquidglass.hook.WeChatAvatarRadiusSettings
-import btm.m.liquidglass.hook.WeChatChatSettings
 import btm.m.liquidglass.hook.XiaohongshuPublishSettings
 import btm.m.liquidglass.hook.RedditCreateSettings
 import io.github.libxposed.service.XposedService
@@ -47,15 +46,13 @@ internal class AppNavigationSettingsStore internal constructor(val preferences: 
         HyperFloatingAccentSettings.syncPreferences(preferences, remote)
         NavigationMaterialSettings.syncPreferences(preferences, remote)
         HyperDockedNavigationSettings.syncPreferences(preferences, remote)
-        WeChatChatSettings.syncPreferences(preferences, remote)
     }
 
     private fun usesSharedSync(key: String): Boolean = isAppNavigationPreference(key) &&
         !NavigationCornerSettings.isPreference(key) && !NavigationScaleSettings.isPreference(key) &&
         !NavigationOffsetSettings.isPreference(key) && !XiaohongshuPublishSettings.isPreference(key) &&
         !RedditCreateSettings.isPreference(key) && !HyperFloatingAccentSettings.isPreference(key) &&
-        !NavigationMaterialSettings.isPreference(key) && !HyperDockedNavigationSettings.isPreference(key) &&
-        !WeChatChatSettings.isPreference(key)
+        !NavigationMaterialSettings.isPreference(key) && !HyperDockedNavigationSettings.isPreference(key)
 
     private fun writeValues(target: SharedPreferences, values: Map<String, *>) {
         val editor = target.edit()
@@ -94,7 +91,6 @@ internal fun isAppNavigationPreference(key: String): Boolean =
     HyperFloatingAccentSettings.isPreference(key) ||
     XiaohongshuPublishSettings.isPreference(key) ||
     RedditCreateSettings.isPreference(key) ||
-    WeChatChatSettings.isPreference(key) ||
     NavigationOffsetSettings.isPreference(key) ||
         key.startsWith("scope.") && key.substringAfterLast('.') in appNavigationSettingNames ||
         key == ScopedSettings.key("com.mipay.wallet", ScopedSettings.KEY_VISIBLE_TABS) ||
@@ -107,7 +103,6 @@ internal fun completeAppNavigationPreset(values: JSONObject, preferences: Shared
     NavigationCornerSettings.completePreset(values)
     XiaohongshuPublishSettings.completePreset(values)
     RedditCreateSettings.completePreset(values)
-    WeChatChatSettings.completePreset(values)
     HyperFloatingAccentSettings.completePreset(values)
     NavigationMaterialSettings.completePreset(values)
     HyperDockedNavigationSettings.completePreset(values)
@@ -118,7 +113,7 @@ internal fun completeAppNavigationPreset(values: JSONObject, preferences: Shared
     ScopedSettings.apps.forEach { app ->
         val pkg = app.packageName
         put(pkg, ScopedSettings.KEY_MODULE_ENABLED, "boolean", true)
-        put(pkg, ScopedSettings.KEY_ENABLED, "boolean", true)
+        put(pkg, ScopedSettings.KEY_ENABLED, "boolean", ScopedSettings.DEFAULT_BAR_ENABLED)
         put(pkg, NavigationStyle.PREFERENCE_KEY, "string", NavigationStyle.DEFAULT_VALUE)
         put(pkg, ScopedSettings.KEY_LABEL_MODE, "string", ScopedSettings.getLabelMode(preferences, pkg))
         put(pkg, ScopedSettings.KEY_COLOR_MODE, "string", AppColorMode.DEFAULT_VALUE)

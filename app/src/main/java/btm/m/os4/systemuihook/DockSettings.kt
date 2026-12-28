@@ -55,12 +55,12 @@ class DockSettingsStore(private val context: Context) {
         settings = read(local)
     }
 
-    fun syncRemote(service: XposedService) {
+    fun syncRemote(service: XposedService, stageNative: Boolean = true) {
         val remote = service.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
         settings = if (remote.contains(KEY_DOCK_ENABLED)) read(remote) else settings
         write(local, settings)
         write(remote, settings)
-        stageHomeNativeConfigAsync(context)
+        if (stageNative) stageHomeNativeConfigAsync(context)
     }
 
     fun update(service: XposedService?, transform: (DockSettings) -> DockSettings) {

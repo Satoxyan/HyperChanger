@@ -38,12 +38,12 @@ internal class HomeRecentsSettingsStore(private val context: Context) {
         settings = read(local)
     }
 
-    fun syncRemote(service: XposedService) {
+    fun syncRemote(service: XposedService, stageNative: Boolean = true) {
         val remote = service.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
         settings = if (remote.contains(KEY_HOME_RECENTS_CLEAR_MODE)) read(remote) else settings
         write(local, settings)
         write(remote, settings)
-        stageHomeNativeConfigAsync(context)
+        if (stageNative) stageHomeNativeConfigAsync(context)
     }
 
     fun update(
@@ -84,9 +84,10 @@ internal fun syncHomeRecentsNativeConfig(
     multiSplitSettings: HomeMultiSplitSettings = HomeMultiSplitSettings(),
     fullGlass: HomeGlassNativeSettings = HomeGlassNativeSettings(),
     widgets: WidgetSettings = WidgetSettings(),
-    folderBackground: HomeFolderBackgroundSettings = HomeFolderBackgroundSettings(false, 0),
     folderViewport: HomeFolderViewportSettings = HomeFolderViewportSettings(),
     launchAnimation: HomeLaunchAnimationSettings = HomeLaunchAnimationSettings(),
+    appearance: HomeAppearanceSettings = HomeAppearanceSettings(),
+    menu: ShortcutMenuNative = ShortcutMenuNative(),
 ) {
     val dataDir = param.applicationInfo.dataDir ?: return
     val target = File(dataDir, "files/hyperpatch.bin")
@@ -96,8 +97,8 @@ internal fun syncHomeRecentsNativeConfig(
         if (glassAllowed) materialSettings else HomeMaterialSettings(), nativeDock, multiSplitSettings.enabled,
         if (glassAllowed) fullGlass else HomeGlassNativeSettings(),
         widgets.copy(androidGlass = glassAllowed && widgets.androidGlass),
-        folderBackground.enabled, folderBackground.radius, folderBackground.scale, folderBackground.fullscreenBlur,
-        folderViewport)
+        folderViewport, if (desktopAllowed) appearance else HomeAppearanceSettings(),
+        if (!desktopAllowed) ShortcutMenuNative() else if (glassAllowed) menu else menu.copy(glass = HomeGlassNativeRecord()))
     runCatching {
         target.parentFile?.mkdirs()
         val temp = File(target.parentFile, "${target.name}.tmp")
@@ -159,14 +160,14 @@ internal fun stageHomeRecentsNativeConfig(
     val safety = readModuleSafety(local)
     val desktopAllowed = safety.allows(SafetySection.DESKTOP)
     val glassAllowed = safety.allows(SafetySection.GLASS)
-    val folderBackground = readHomeFolderBackground(local)
+    val menu = if (desktopAllowed) resolveShortcutMenu(local, context) else ShortcutMenuNative()
     val blob = if (!desktopAllowed) buildHomeLauncherBlob(0, 0, fullGlass = HomeGlassNativeSettings())
     else buildHomeLauncherBlob(settings.clearMode.value, folderSettings.effectiveColumns, folderSettings.rowSpacing, folderSettings.rowSpacingEnabled,
         if (glassAllowed) materialSettings else HomeMaterialSettings(), nativeDock, multiSplitSettings.enabled,
         if (glassAllowed) resolveHomeGlassNativeSettings(local) else HomeGlassNativeSettings(),
         readWidgetSettings(local).let { it.copy(androidGlass = glassAllowed && it.androidGlass) },
-        folderBackground.enabled, folderBackground.radius, folderBackground.scale, folderBackground.fullscreenBlur,
-        readHomeFolderViewport(local))
+        readHomeFolderViewport(local), readHomeAppearance(local),
+        if (glassAllowed) menu else menu.copy(glass = HomeGlassNativeRecord()))
     // The Rust launcher cannot reliably read /data/adb, and its native startup
     // can precede Java package callbacks. Stage the complete config directly in
     // its own data directory with the launcher's UID and SELinux file context.
@@ -194,7 +195,13 @@ internal fun stageHomeRecentsNativeConfig(
     val exitCode = process.waitFor()
     check(exitCode == 0) { "Root config transport for $launcherDataDir exited $exitCode: $output" }
     transfer.getOrThrow()
-    runCatching { File(context.filesDir, "home-config-write.log").writeText("${System.currentTimeMillis()}: Config staged successfully\n") }
+    runCatching {
+        val requested = readShortcutMenu(local).colorMode
+        File(context.filesDir, "home-config-write.log").writeText(
+            "${System.currentTimeMillis()}: Config staged successfully\n" +
+                "Shortcut menu foreground requested=$requested resolved=${menu.colorMode}\n",
+        )
+    }
     true
 }.onFailure {
     Log.w("HyperChangerHomeRecents", "Could not stage native launcher config", it)
