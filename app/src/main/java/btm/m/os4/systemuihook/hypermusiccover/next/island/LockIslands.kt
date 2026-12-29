@@ -803,9 +803,9 @@ internal object LockIslands {
     private fun consider(filterObject: Any, args: List<Any?>, hidden: Boolean): Boolean {
         if (filter?.get() !== filterObject) filter = WeakReference(filterObject)
         watchScreen()
-        if (hidden) return true
-        val entry = args.firstOrNull() ?: return false
+        val entry = args.firstOrNull() ?: return hidden
         if (!lockedOrLocking(filterObject) && !unlockedShadeCapsule()) {
+            if (hidden) return true
             // Unlocked: what a tap put back is an island again on the next lock screen - all but
             // the focus ones, which stay open as 高德's map stays up (clearReleased).
             clearReleased()
@@ -824,9 +824,14 @@ internal object LockIslands {
             if (held) watchUnlock()
             return held
         }
+        if (hidden && !cover) return true
+        val note = read(entry, redacted(filterObject, entry)) ?: return hidden
+        if (note.focus && !focusInCapsule) return hidden
+        // NotificationHooks' cover gate answers hidden for every row on the lock screen,
+        // focus islands too. The focus ones still belong to the row under the cover, so read
+        // them here rather than letting the cover's rebuild drop them from the islands.
+        if (hidden && !note.focus) return true
         lockedRun = true
-        val note = read(entry, redacted(filterObject, entry)) ?: return false
-        if (note.focus && !focusInCapsule) return false
         // The cover is the media card's alone (the user, 2026-12-12). An ordinary notification
         // is the stack's by its setting, and the row is not there in the cover to take it as an
         // island: woken with the cover up, the rows the screen-off run had let into the stack
