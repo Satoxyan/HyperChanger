@@ -633,7 +633,6 @@ internal class LockscreenCurtainUnlockHooks(
         if (!state.dragging) {
             stopDimFade()
             dimFactor = 1f
-            resetElementScales(state)
             state.dragging = true
             state.lastSwipeProgress = Float.NaN
             resetVelocitySamples()
@@ -642,6 +641,7 @@ internal class LockscreenCurtainUnlockHooks(
             snapshotDepthInitialTranslation(state)
             refreshStateConfig(state)
             engageClockPoseHold(state)
+            resetElementScales(state)
         }
 
         if (state.curtainView != null && state.lastSwipeProgress == swipeUpProgress && state.lastCanDismiss == canRunCurtain) {
@@ -1655,8 +1655,8 @@ internal class LockscreenCurtainUnlockHooks(
             clockPoseSecondaryRef?.get() === secondary
         if (!sameTargets) {
             clockHeldViews.clear()
-            collectClockAnimViews(primary)
-            if (secondary != null) collectClockAnimViews(secondary)
+            collectClockAnimViews(primary, state)
+            if (secondary != null) collectClockAnimViews(secondary, state)
             clockPoseRootRef = WeakReference(state.rootView)
             clockPosePrimaryRef = WeakReference(primary)
             clockPoseSecondaryRef = secondary?.let { WeakReference(it) }
@@ -1674,8 +1674,7 @@ internal class LockscreenCurtainUnlockHooks(
         clockHeldViews.clear()
     }
 
-    private fun collectClockAnimViews(clockRoot: View) {
-        if (clockRoot !is ViewGroup) return
+    private fun collectClockAnimViews(clockRoot: View, state: PanelCurtainState) {
         var resId = clockAnimContainerResId
         if (resId < 0) {
             resId = runCatching {
@@ -1683,9 +1682,37 @@ internal class LockscreenCurtainUnlockHooks(
             }.getOrDefault(0)
             clockAnimContainerResId = resId
         }
-        if (resId == 0) return
-        val container = clockRoot.findViewById<View>(resId) ?: return
-        collectSubtree(container, maxDepth = 12)
+        val container = if (clockRoot is ViewGroup && resId != 0) {
+            clockRoot.findViewById<View>(resId)
+        } else {
+            null
+        }
+        if (container != null) {
+            clockHeldViews[container] = true
+            collectSubtree(container, maxDepth = 12)
+            holdClockAncestors(container, state)
+        }
+        // The system's swipe zoom/translation can sit on the clock root or an ancestor above
+        // clock_animation_container; hold those too or an already-shrunk clock shrinks again.
+        clockHeldViews[clockRoot] = true
+        holdClockAncestors(clockRoot, state)
+    }
+
+    private fun holdClockAncestors(view: View, state: PanelCurtainState) {
+        if (!isDescendantOf(view, state.rootView)) return
+        var parent = view.parent
+        var depth = 0
+        while (depth < 32) {
+            val ancestor = parent as? View ?: break
+            if (ancestor === state.rootView) break
+            if (!state.primaryMoveViews.contains(ancestor) &&
+                !state.notificationMoveViews.contains(ancestor)
+            ) {
+                clockHeldViews[ancestor] = true
+            }
+            parent = ancestor.parent
+            depth++
+        }
     }
 
     private fun collectSubtree(view: View, maxDepth: Int) {
@@ -1703,7 +1730,7 @@ internal class LockscreenCurtainUnlockHooks(
         if (clockHeldViews[view] == null) return false
         if (!clockPoseHoldForCurtain) return false
         val root = clockPoseRootRef?.get() ?: return false
-        if (root.translationY == 0f || root.alpha <= 0f) return false
+        if (root.alpha <= 0f) return false
         // Freeze the pose already on screen (cover mode's small clock included); forcing the
         // neutral transform here would snap that clock back to AOD size during the swipe.
         val incoming = arg0 as? Float
