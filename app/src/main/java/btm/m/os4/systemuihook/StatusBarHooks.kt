@@ -901,6 +901,19 @@ internal class StatusBarHooks(
         installStatusBarIconThemeGuards(classLoader, preferences, keepTheme)
     }
 
+    private fun isBatteryInternalTextView(view: TextView): Boolean {
+        val id = view.id
+        if (id == View.NO_ID) return false
+        val cached = batteryInternalTextId
+        if (cached != 0) return id == cached
+        val resolved = runCatching {
+            view.resources.getIdentifier("battery_text_digit_view", "id", systemUiPackageName)
+        }.getOrDefault(0)
+        if (resolved == 0) return false
+        batteryInternalTextId = resolved
+        return id == resolved
+    }
+
     private fun hideBatteryText(owner: Any?, root: ViewGroup?) {
         val views = Collections.newSetFromMap(IdentityHashMap<View, Boolean>())
         listOf("mBatteryTextDigitView")
@@ -951,24 +964,27 @@ internal class StatusBarHooks(
 
         // The internal percentage is a TextView on the normal battery layout.  Keep this
         // hook scoped by resource id so the separately configurable external percentage is
-        // never affected.
+        // never affected.  Hook only the terminal setText overload: every other overload
+        // delegates to it, so hooking them all stacked multiple hooks and resource-name
+        // lookups on every text update.
         runCatching {
-            TextView::class.java.declaredMethods
-                .filter { it.name == "setText" && it.parameterTypes.isNotEmpty() }
-                .forEachIndexed { index, method ->
-                    hookDeoptimized(method)
-                        .setExceptionMode(ExceptionMode.PROTECTIVE)
-                        .setId("status-bar:battery-internal-text-$index")
-                        .intercept { chain ->
-                            val view = chain.thisObject as? TextView
-                            val resourceName = runCatching {
-                                view?.resources?.getResourceEntryName(view.id)
-                            }.getOrNull()
-                            val internal = resourceName == "battery_text_digit_view"
-                            val result = chain.proceed()
-                            if (hideText() && internal) view?.visibility = View.GONE
-                            result
-                        }
+            val setTextMethod = TextView::class.java.declaredMethods.firstOrNull { method ->
+                method.name == "setText" &&
+                    method.parameterCount == 4 &&
+                    method.parameterTypes[0] == CharSequence::class.java &&
+                    method.parameterTypes[1] == TextView.BufferType::class.java &&
+                    method.parameterTypes[2] == Boolean::class.javaPrimitiveType &&
+                    method.parameterTypes[3] == Int::class.javaPrimitiveType
+            } ?: error("TextView.setText(CharSequence, BufferType, boolean, int) was not found")
+            hookDeoptimized(setTextMethod)
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("status-bar:battery-internal-text")
+                .intercept { chain ->
+                    if (!hideText()) return@intercept chain.proceed()
+                    val view = chain.thisObject as? TextView
+                    val result = chain.proceed()
+                    if (view != null && isBatteryInternalTextView(view)) view.visibility = View.GONE
+                    result
                 }
         }.onFailure { error ->
             btm.m.os4.systemuihook.HookModuleLogger.log(module, Log.DEBUG, logTag, "Could not install battery TextView guard", error)
@@ -2637,7 +2653,9 @@ internal class StatusBarHooks(
                 .intercept { chain ->
                     val result = chain.proceed()
                     val sourceView = chain.thisObject as? TextView
-                    if (sourceView != null && sourceView.tag != INDEPENDENT_MOBILE_TYPE_TAG &&
+                    if (sourceView != null &&
+                        sourceView.getTag(STACKED_MOBILE_NETWORK_TYPE_TAG_KEY) != null &&
+                        sourceView.tag != INDEPENDENT_MOBILE_TYPE_TAG &&
                         stackedMobileApplying.get() != true
                     ) {
                         val presentation = synchronized(stackedMobileSignalLock) {
@@ -2670,7 +2688,10 @@ internal class StatusBarHooks(
                         .intercept { chain ->
                             val result = chain.proceed()
                             val sourceView = chain.thisObject as? TextView
-                            if (sourceView != null && stackedMobileApplying.get() != true) {
+                            if (sourceView != null &&
+                                sourceView.getTag(STACKED_MOBILE_NETWORK_TYPE_TAG_KEY) != null &&
+                                stackedMobileApplying.get() != true
+                            ) {
                                 val presentation = synchronized(stackedMobileSignalLock) {
                                     stackedMobilePresentations.values.firstOrNull {
                                         it.networkTypeView === sourceView
@@ -2849,8 +2870,22 @@ internal class StatusBarHooks(
             findViewByEntryName(presentation.root, "mobile_left_mobile_inout") as? ImageView
         presentation.mobileSatelliteView =
             findViewByEntryName(presentation.root, "mobile_satellite") as? ImageView
-        presentation.networkTypeView =
-            findViewByEntryName(presentation.root, "mobile_type_single") as? TextView
+        setStackedMobileNetworkTypeView(
+            presentation,
+            findViewByEntryName(presentation.root, "mobile_type_single") as? TextView,
+        )
+    }
+
+    private fun setStackedMobileNetworkTypeView(
+        presentation: StackedMobilePresentation,
+        view: TextView?,
+    ) {
+        val previous = presentation.networkTypeView
+        if (previous != null && previous !== view) {
+            previous.setTag(STACKED_MOBILE_NETWORK_TYPE_TAG_KEY, null)
+        }
+        presentation.networkTypeView = view
+        view?.setTag(STACKED_MOBILE_NETWORK_TYPE_TAG_KEY, true)
     }
 
     private fun resolveDataSim(subscriptionId: Int, fallback: Boolean?): Boolean? {
@@ -2884,7 +2919,7 @@ internal class StatusBarHooks(
         val group = presentation.mobileGroup ?: return
 
         val original = findViewByEntryName(presentation.root, "mobile_type_single") as? TextView
-        presentation.networkTypeView = original
+        setStackedMobileNetworkTypeView(presentation, original)
         val previous = presentation.independentType
         val textView = original ?: previous ?: TextView(group.context).also {
             it.tag = INDEPENDENT_MOBILE_TYPE_TAG
@@ -3417,12 +3452,14 @@ internal class StatusBarHooks(
         if (subscriptionId < 0) return
         val presentation = synchronized(stackedMobileSignalLock) {
             stackedMobilePresentations[root]?.also {
+                if (it.signal !== signal) it.signal.setTag(STACKED_MOBILE_SIGNAL_TAG_KEY, null)
                 it.signal = signal
                 it.subscriptionId = subscriptionId
             } ?: StackedMobilePresentation(root, signal, subscriptionId).also {
                 stackedMobilePresentations[root] = it
             }
         }
+        signal.setTag(STACKED_MOBILE_SIGNAL_TAG_KEY, true)
         registerMobileNetworkStateCallback(root.context, enabled)
         captureMobileSignalLayout(presentation)
         enforceSystemMobileSignalVisibility(presentation)
@@ -3478,10 +3515,9 @@ internal class StatusBarHooks(
     }
 
     private fun isStackedMobilePresentationSignal(view: ImageView): Boolean {
+        if (view.getTag(STACKED_MOBILE_SIGNAL_TAG_KEY) == null) return false
         if (stackedMobileApplying.get() == true) return false
-        return synchronized(stackedMobileSignalLock) {
-            stackedMobilePresentations.values.any { it.signal === view }
-        }
+        return true
     }
 
     fun isIndependentMobileTypeView(view: View?): Boolean {
@@ -3572,6 +3608,7 @@ internal class StatusBarHooks(
     }
 
     private fun refreshStackedMobilePresentationForView(view: ImageView, enabled: () -> Boolean) {
+        if (view.getTag(STACKED_MOBILE_SIGNAL_TAG_KEY) == null) return
         val presentation = synchronized(stackedMobileSignalLock) {
             stackedMobilePresentations.values.firstOrNull { it.signal === view }
         } ?: return
@@ -4144,6 +4181,8 @@ private const val KEY_MOBILE_NETWORK_TYPE_DISPLAY_LOGIC = "mobile_network_type_d
         private const val KEY_MOBILE_NETWORK_TYPE_SHRINK_5GA_A = "mobile_network_type_shrink_5ga_a"
         private const val KEY_MOBILE_NETWORK_TYPE_BOLD = "mobile_network_type_bold"
         private const val INDEPENDENT_MOBILE_TYPE_TAG = "hyper_system_ui_hook.independent_mobile_type"
+        private const val STACKED_MOBILE_SIGNAL_TAG_KEY = 0x7e485354
+        private const val STACKED_MOBILE_NETWORK_TYPE_TAG_KEY = 0x7e484354
         private const val LEFT_STATUS_BAR_GROUP_TAG = "hyperChangerLeftIcons"
         private const val LEFT_STATUS_BAR_MANAGER_TAG = 0x7f0f0ad0
         private const val BATTERY_METER_VIEW_CLASS =
@@ -4200,6 +4239,7 @@ private const val KEY_MOBILE_NETWORK_TYPE_DISPLAY_LOGIC = "mobile_network_type_d
             Collections.synchronizedMap(WeakHashMap<ImageView, Drawable>())
         private val batteryResourceRefreshSeen =
             Collections.synchronizedMap(WeakHashMap<Any, Boolean>())
+        @Volatile private var batteryInternalTextId = 0
         private val restoringBatteryDrawable = ThreadLocal<Boolean>()
         private val stackedMobileSignalLock = Any()
         private var stackedMobilePreferences: SharedPreferences? = null
