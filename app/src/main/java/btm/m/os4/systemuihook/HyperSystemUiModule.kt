@@ -12320,6 +12320,36 @@ class HyperSystemUiModule : XposedModule() {
                 }
             }
             "com.android.systemui.miui.volume.MiuiRingerModeLayout\$RingerButtonHelper" -> {
+                targetClass.declaredMethods.filter { it.name == "applyCollapsedStyle" && it.parameterCount == 0 }.forEach { method ->
+                    hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("volume-panel-collapsed-ringer").intercept { chain ->
+                            if (volumeGlobalGlassSelected() && softGlassRuntime?.settings?.enabled == true) {
+                                val helper = chain.thisObject
+                                val standard = readField(helper, "mStandardView") as? View
+                                if (standard != null) {
+                                    // The global glass branch turns the ringer buttons into Bionics glass
+                                    // and drops the selected white overlay. Keep the native default-material
+                                    // selector while the blur parent still receives the global glass recipe.
+                                    val applied = runCatching {
+                                        val loader = standard.javaClass.classLoader
+                                        Class.forName("com.android.systemui.miui.volume.Util", false, loader)
+                                            .getMethod("clearMiViewMaterialType", View::class.java)
+                                            .invoke(null, standard)
+                                        Class.forName(MI_BLUR_COMPAT_CLASS, false, loader).methods.firstOrNull {
+                                            it.name == "setMiViewBlurModeCompat" && it.parameterCount == 2 &&
+                                                it.parameterTypes[0] == View::class.java &&
+                                                it.parameterTypes[1] == Int::class.javaPrimitiveType
+                                        }?.invoke(null, standard, 0)
+                                        helper.javaClass.getDeclaredMethod("applyDefaultMaterial")
+                                            .apply { isAccessible = true }
+                                            .invoke(helper)
+                                    }.isSuccess
+                                    if (applied) return@intercept null
+                                }
+                            }
+                            chain.proceed()
+                        }
+                }
                 targetClass.declaredMethods.filter { it.name == "applyExpandedStyle" && it.parameterCount == 0 }.forEach { method ->
                     hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
                         .setId("volume-panel-expanded-ringer").intercept { chain ->
