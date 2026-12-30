@@ -40,6 +40,7 @@ Thumbs.db
 analysis/
 hyperos4-glass-blur-main/
 /.jadx.zip
+.feat
 
 # Temporary reverse-engineering and device-test files
 /.tmp/

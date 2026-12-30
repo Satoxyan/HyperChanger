@@ -195,14 +195,15 @@ final class MotionArt {
                         && norm(stripEdition(albumTitle)).equals(norm(stripEdition(album)));
                 Xp.log("[" + TAG + "] album " + s[1] + " \"" + albumTitle + "\" sameAlbum="
                         + sameAlbum + " motion=" + (master != null));
-                if (sameAlbum || norm(album).isEmpty()) {
-                    // The album the player names, or no name to go by: this is the one, motion
-                    // artwork or not. A different album's video is not taken in its place.
+                if (sameAlbum) {
+                    // The album the player names: this is the one, motion artwork or not. A
+                    // different album's video is not taken in its place.
                     return master == null ? null : new Found(s[1], albumTitle, master);
                 }
                 // Same title, same artist, same length, another album: a single, a deluxe
                 // edition, a compilation. Kept in case the player's album is not in this store
-                // at all - as when its name is in the other script.
+                // at all - as when its name is in the other script - or names no album and the
+                // first search hit is a compilation without motion artwork.
                 if (fallback == null && master != null) {
                     fallback = new Found(s[1], albumTitle, master);
                 }

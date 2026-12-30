@@ -47,10 +47,11 @@ final class MotionCover {
     /** A catalogue that answered "no motion artwork" is asked again after this. */
     private static final long NONE_TTL_MS = 7L * 24 * 3600 * 1000;
     /**
-     * The index's word for "none". Changed when a new catalogue joined the lookups, so every
-     * album answered under the old ones is asked again rather than held for a week.
+     * The index's word for "none". Changed when a new catalogue joined the lookups or a matching
+     * rule changed, so every album answered under the old one is asked again rather than held
+     * for a week.
      */
-    private static final String NONE = "none2";
+    private static final String NONE = "none3";
     /** A request that did not get through is tried again after this. */
     private static final long FAIL_TTL_MS = 30L * 60 * 1000;
     /** Where the full-screen cover's video goes for the wallpaper process to read. */
