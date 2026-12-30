@@ -238,35 +238,40 @@ internal class LockscreenCurtainUnlockHooks(
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("lockscreen-curtain-clock-pose:translation-y")
                 .intercept { chain ->
-                    if (shouldBlockClockPoseMutation(chain.thisObject, chain.getArg(0), 0f)) return@intercept null
+                    val view = chain.thisObject as? View
+                    if (shouldBlockClockPoseMutation(view, chain.getArg(0), view?.translationY ?: 0f)) return@intercept null
                     chain.proceed()
                 }
             module.hook(View::class.java.getMethod("setScaleX", floatType))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("lockscreen-curtain-clock-pose:scale-x")
                 .intercept { chain ->
-                    if (shouldBlockClockPoseMutation(chain.thisObject, chain.getArg(0), 1f)) return@intercept null
+                    val view = chain.thisObject as? View
+                    if (shouldBlockClockPoseMutation(view, chain.getArg(0), view?.scaleX ?: 1f)) return@intercept null
                     chain.proceed()
                 }
             module.hook(View::class.java.getMethod("setScaleY", floatType))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("lockscreen-curtain-clock-pose:scale-y")
                 .intercept { chain ->
-                    if (shouldBlockClockPoseMutation(chain.thisObject, chain.getArg(0), 1f)) return@intercept null
+                    val view = chain.thisObject as? View
+                    if (shouldBlockClockPoseMutation(view, chain.getArg(0), view?.scaleY ?: 1f)) return@intercept null
                     chain.proceed()
                 }
             module.hook(View::class.java.getMethod("setPivotX", floatType))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("lockscreen-curtain-clock-pose:pivot-x")
                 .intercept { chain ->
-                    if (shouldBlockClockPoseMutation(chain.thisObject, chain.getArg(0), 0f)) return@intercept null
+                    val view = chain.thisObject as? View
+                    if (shouldBlockClockPoseMutation(view, chain.getArg(0), view?.pivotX ?: 0f)) return@intercept null
                     chain.proceed()
                 }
             module.hook(View::class.java.getMethod("setPivotY", floatType))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("lockscreen-curtain-clock-pose:pivot-y")
                 .intercept { chain ->
-                    if (shouldBlockClockPoseMutation(chain.thisObject, chain.getArg(0), 0f)) return@intercept null
+                    val view = chain.thisObject as? View
+                    if (shouldBlockClockPoseMutation(view, chain.getArg(0), view?.pivotY ?: 0f)) return@intercept null
                     chain.proceed()
                 }
         }.onFailure { error ->
@@ -1658,7 +1663,6 @@ internal class LockscreenCurtainUnlockHooks(
         }
         clockPoseHoldForCurtain = true
         clockPoseHoldActive = true
-        resetHeldClockViewsToNeutral()
     }
 
     private fun releaseClockPoseHold() {
@@ -1693,28 +1697,17 @@ internal class LockscreenCurtainUnlockHooks(
         }
     }
 
-    private fun resetHeldClockViewsToNeutral() {
-        runCatching {
-            val snapshot = synchronized(clockHeldViews) { clockHeldViews.keys.toList() }
-            for (view in snapshot) {
-                if (view.scaleX != 1f) view.scaleX = 1f
-                if (view.scaleY != 1f) view.scaleY = 1f
-                if (view.translationY != 0f) view.translationY = 0f
-                if (view.pivotX != 0f) view.pivotX = 0f
-                if (view.pivotY != 0f) view.pivotY = 0f
-            }
-        }
-    }
-
-    private fun shouldBlockClockPoseMutation(target: Any?, arg0: Any?, neutralValue: Float): Boolean {
+    private fun shouldBlockClockPoseMutation(view: View?, arg0: Any?, currentValue: Float): Boolean {
         if (!clockPoseHoldActive) return false
-        val view = target as? View ?: return false
+        if (view == null) return false
         if (clockHeldViews[view] == null) return false
         if (!clockPoseHoldForCurtain) return false
         val root = clockPoseRootRef?.get() ?: return false
         if (root.translationY == 0f || root.alpha <= 0f) return false
+        // Freeze the pose already on screen (cover mode's small clock included); forcing the
+        // neutral transform here would snap that clock back to AOD size during the swipe.
         val incoming = arg0 as? Float
-        return incoming == null || incoming != neutralValue
+        return incoming == null || incoming != currentValue
     }
 
     // -------------------------------------------------------------------------
