@@ -3649,7 +3649,8 @@ public class WallpaperProbe {
         Gen.postDelayed(new Runnable() {
             @Override
             public void run() {
-                if (msgSeq == sMsgSeq) reloadTexture();
+                // A reload mid-fade tears the EGL context down and snaps to the new picture.
+                if (msgSeq == sMsgSeq && sFade == null && sGpuFade == null) reloadTexture();
             }
         }, 120L);
     }
