@@ -100,6 +100,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.produceState
@@ -488,6 +491,7 @@ private data class CategoryPageEntry(
     val page: PageId,
     val colorIcon: Int,
     val hyperIcon: VariableSymbol,
+    val customIcon: ImageVector? = null,
 )
 
 private data class ClosingSeamlessPage(
@@ -2245,7 +2249,8 @@ private fun Shell(
     var retainedPage by remember { mutableStateOf<PageId?>(null) }
     var navigatingForward by remember { mutableStateOf(true) }
     if (page != null) retainedPage = page
-    val openRootPage: (PageId) -> Unit = { target ->
+    val openRootPage: (PageId) -> Unit = rootOpen@{ target ->
+        if (target == PageId.LOCKSCREEN_LYRIC_OFFSETS && !settings.lockscreenMusicLyricsEnabled) return@rootOpen
         if (ordinaryClosingIndex == -1) {
             val reopen = if (pageStack.isEmpty()) {
                 closingOverlays.lastOrNull { it.stackIndex == 0 && it.page == target }
@@ -2273,7 +2278,8 @@ private fun Shell(
             if (target == PageId.DISCLAIMER) disclaimerRead = true
         }
     }
-    val openNestedPage: (PageId) -> Unit = { target ->
+    val openNestedPage: (PageId) -> Unit = nestedOpen@{ target ->
+        if (target == PageId.LOCKSCREEN_LYRIC_OFFSETS && !settings.lockscreenMusicLyricsEnabled) return@nestedOpen
         if (ordinaryClosingIndex == -1 && pageStack.lastOrNull() != target) {
             val nextIndex = pageStack.size
             val reopen = closingOverlays.lastOrNull { it.stackIndex == nextIndex && it.page == target }
@@ -2357,6 +2363,9 @@ private fun Shell(
                 }
             }
         }
+    }
+    LaunchedEffect(page, settings.lockscreenMusicLyricsEnabled) {
+        if (page == PageId.LOCKSCREEN_LYRIC_OFFSETS && !settings.lockscreenMusicLyricsEnabled) dismissPage()
     }
     val topSeamlessEntry = seamless.entries[pageStack.lastIndex]
     val backState = rememberMomentumPredictiveBack(
@@ -2536,6 +2545,7 @@ private fun Shell(
                         Tab.CATEGORY -> CategoryHome(
                             leicaUi = cameras.leicaUi,
                             connected = service != null,
+                            lyricsEnabled = settings.lockscreenMusicLyricsEnabled,
                             homeIconStyle = homeIconStyle,
                             open = openRootPage,
                             searchMounted = homeSearchActive,
@@ -2918,6 +2928,7 @@ private fun BottomBar(
 private fun CategoryHome(
     leicaUi: Boolean,
     connected: Boolean,
+    lyricsEnabled: Boolean,
     homeIconStyle: ModuleHomeIconStyle,
     open: (PageId) -> Unit,
     searchMounted: Boolean,
@@ -3037,7 +3048,12 @@ private fun CategoryHome(
                             R.drawable.hc_home_statusbar, MiuixIcons.Symbol.ControlCenter),
                         CategoryPageEntry(tr("锁屏", "锁屏"), PageId.LOCK,
                             R.drawable.hc_home_lockscreen, MiuixIcons.Symbol.LockScreen),
-                    ),
+                        if (lyricsEnabled) {
+                            CategoryPageEntry(tr("hmcLyricOffset", "歌词偏移"), PageId.LOCKSCREEN_LYRIC_OFFSETS,
+                                R.drawable.hc_home_lockscreen, MiuixIcons.Symbol.LockScreen,
+                                customIcon = Icons.AutoMirrored.Filled.FormatAlignLeft)
+                        } else null,
+                    ).filterNotNull(),
                     iconStyle = homeIconStyle,
                     enabled = connected,
                     open = open,
@@ -3227,9 +3243,14 @@ private fun CategoryGroup(
                 title = entry.title,
                 enabled = enabled,
                 startAction = {
-                    val (painter, tint) = when (iconStyle) {
-                        ModuleHomeIconStyle.HYPER -> rememberSymbolPainter(entry.hyperIcon) to MiuixTheme.colorScheme.onSurface
-                        ModuleHomeIconStyle.COLOR -> painterResource(entry.colorIcon) to MiuixTheme.colorScheme.primary
+                    val painter = when {
+                        entry.customIcon != null -> rememberVectorPainter(entry.customIcon)
+                        iconStyle == ModuleHomeIconStyle.HYPER -> rememberSymbolPainter(entry.hyperIcon)
+                        else -> painterResource(entry.colorIcon)
+                    }
+                    val tint = when (iconStyle) {
+                        ModuleHomeIconStyle.HYPER -> MiuixTheme.colorScheme.onSurface
+                        ModuleHomeIconStyle.COLOR -> MiuixTheme.colorScheme.primary
                     }
                     Image(
                         painter = painter,
@@ -19555,11 +19576,6 @@ private fun HyperMusicCoverOptions(section: HyperMusicCoverSection, open: (PageI
                         onClick = { open(PageId.LOCKSCREEN_LYRIC_SOURCES) },
                     )
                 }
-                SharedViewArrowPreference(
-                    title = tr("hmcLyricOffset", "歌词偏移"),
-                    summary = tr("hmcLyricOffsetSummary", "按歌曲和来源调整歌词时间"),
-                    onClick = { open(PageId.LOCKSCREEN_LYRIC_OFFSETS) },
-                )
                 SharedViewArrowPreference(
                     title = tr("hmcLyricClearCache", "删除已缓存歌词"),
                     summary = tr("hmcLyricClearCacheSummary", "清除已记住和已下载的在线歌词，并重新查找当前歌曲"),
