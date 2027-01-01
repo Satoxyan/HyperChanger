@@ -5047,6 +5047,7 @@ class HyperSystemUiModule : XposedModule() {
 
     private fun expandedVolumeGlassActive(view: View): Boolean {
         if (!volumeGlobalGlassSelected() || softGlassRuntime?.settings?.enabled != true) return false
+        if (isVolumePanelProgressFill(view)) return false
         val state = volumePanelStateFor(view) ?: return false
         return state.expanded && !state.controlCenter
     }
@@ -5205,6 +5206,7 @@ class HyperSystemUiModule : XposedModule() {
         if (isControlCenterTopButtonBackground(view) || expandedIslandMaterialApplying.get() == true || expandedIslandGlassSurfaces.contains(view)) return false
         if (isOwnedLockscreenMaterial(view)) return false
         if (isVolumePanelSurface(view)) {
+            if (isVolumePanelProgressFill(view)) return false
             volumePanelSurfaceRoots.add(view)
             return volumeGlobalGlassSelected()
         }
@@ -5240,7 +5242,8 @@ class HyperSystemUiModule : XposedModule() {
             isOwnedLockscreenMaterial(view)
         ) return false
         val volumeGlobal = volumeGlobalGlassSelected()
-        if ((volumeGlobal && isVolumePanelSurface(view)) || isShadeBackgroundView(view)) return true
+        if (volumeGlobal && isVolumePanelSurface(view)) return !isVolumePanelProgressFill(view)
+        if (isShadeBackgroundView(view)) return true
         if (softGlassKnownPanelLayers.contains(view)) return true
         // Inspect the stack trace at most ONCE instead of up to 4 separate times.
         val stack = Thread.currentThread().stackTrace
@@ -5263,13 +5266,14 @@ class HyperSystemUiModule : XposedModule() {
         if (lockscreenBackdropContainers.contains(view)) return false
         if (isControlCenterTopButtonBackground(view) || expandedIslandMaterialApplying.get() == true || expandedIslandGlassSurfaces.contains(view)) return false
         if (isOwnedLockscreenMaterial(view)) return false
-        if (isVolumePanelSurface(view)) return volumeGlobalGlassSelected()
+        if (isVolumePanelSurface(view)) return volumeGlobalGlassSelected() && !isVolumePanelProgressFill(view)
         return (isNotificationRowBackground(view) && isHeadsUpNotificationSurface(view)) ||
             isSoftGlassPanelLayer(view) || softGlassRefreshing.get() == true
     }
 
     private fun usesStandaloneSoftGlass(view: View): Boolean =
         softGlassRuntime?.settings?.enabled == true && standaloneSoftGlassSurfaces.contains(view) &&
+            !isVolumePanelProgressFill(view) &&
             (if (isVolumePanelSurface(view)) volumeGlobalGlassSelected() else isHeadsUpNotificationSurface(view))
 
     private fun updateStandaloneSoftGlass(view: View, active: Boolean) {
@@ -5343,6 +5347,7 @@ class HyperSystemUiModule : XposedModule() {
                         return@intercept chain.proceedWith(view, arrayOf(tuned))
                     }
                     if (isVolumePanelSurface(view)) {
+                        if (isVolumePanelProgressFill(view)) return@intercept chain.proceed()
                         if (settings?.enabled != true || !volumeGlobalGlassSelected()) {
                             updateStandaloneSoftGlass(view, false)
                             return@intercept chain.proceed()
@@ -12758,7 +12763,7 @@ class HyperSystemUiModule : XposedModule() {
                                 val view = chain.getArg(0) as? View ?: return@intercept chain.proceed()
                                 val forceGlass = volumeGlobalGlassSelected() && softGlassRuntime?.settings?.enabled == true &&
                                     (isVolumePanelSurface(view) || stackContainsClass("com.android.systemui.miui.volume."))
-                                if (!forceGlass) return@intercept chain.proceed()
+                                if (!forceGlass || isVolumePanelProgressFill(view)) return@intercept chain.proceed()
                                 volumePanelSurfaceRoots.add(view)
                                 if (expandedVolumeGlassActive(view) && volumeMaterialDispatching.get() != true) {
                                     val token = volumeExpandedGlassTokenFor(view)
@@ -13569,6 +13574,10 @@ class HyperSystemUiModule : XposedModule() {
             name
         }
     }
+
+    private fun isVolumePanelProgressFill(view: View): Boolean =
+        volumeResourceName(view) == "volume_progress_view" ||
+            view.javaClass.name.endsWith(".MiuiVolumeSeekBarProgressView")
 
     private fun isVolumePanelSurface(view: View): Boolean {
         if (volumePanelSurfaceRoots.contains(view)) return true
