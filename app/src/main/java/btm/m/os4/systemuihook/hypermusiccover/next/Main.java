@@ -9,6 +9,7 @@ import btm.m.os4.systemuihook.hypermusiccover.next.Gen;
 import btm.m.os4.systemuihook.hypermusiccover.next.lyrics.AppleLyrics;
 import btm.m.os4.systemuihook.hypermusiccover.next.lyrics.LocalLyrics;
 import btm.m.os4.systemuihook.hypermusiccover.next.lyrics.LockLyrics;
+import btm.m.os4.systemuihook.hypermusiccover.next.lyrics.LyricFont;
 import btm.m.os4.systemuihook.hypermusiccover.next.lyrics.LyricSource;
 import btm.m.os4.systemuihook.hypermusiccover.next.lyrics.LyriconSource;
 import btm.m.os4.systemuihook.hypermusiccover.next.lyrics.NcmLyrics;
@@ -1587,6 +1588,9 @@ public final class Main {
         Xp.log(TAG + "receiver registered for " + ACTION);
         // A SystemUI that starts mid-navigation missed 高德's init; there is a receiver now.
         ImmersiveHost.onStart(ctx);
+        // Build the lyric faces off the main thread now: the first frame with lyrics would
+        // otherwise parse two 2 MB cuts inside that frame.
+        LyricFont.preload();
         // (registerSecretCode is defined below; see the comment there for why the dialled code
         // is answered from in here rather than by the app's own manifest receiver.)
         // Asks the wallpaper process what it can take, now that there is a receiver for the
