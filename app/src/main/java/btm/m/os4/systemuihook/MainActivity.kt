@@ -44,6 +44,7 @@ import android.media.MediaMetadataRetriever
 import android.os.Bundle
 import android.os.Build
 import android.os.Environment
+import android.os.SystemClock
 import btm.m.os4.systemuihook.ModuleLog as Log
 import android.util.Base64
 import android.widget.Toast
@@ -270,6 +271,16 @@ import java.util.zip.ZipInputStream
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+internal const val ACTION_APPLY_ICON_PACK = "btm.m.os4.systemuihook.APPLY_ICON_PACK"
+internal const val EXTRA_ICON_PACK_PACKAGE = "packageName"
+internal const val EXTRA_TARGET_PAGE = "target_page"
+
+private data class ExternalIconPackJumpRequest(
+    val token: Long,
+    val targetPage: PageId,
+    val packageName: String?,
+)
+
 class MainActivity : ComponentActivity() {
     internal val sharedViewAnimations by lazy { SharedViewAnimationSettingsStore(this) }
     private val hookStore by lazy { HookSettingsStore(this) }
@@ -279,13 +290,77 @@ class MainActivity : ComponentActivity() {
     private val deviceProfileStore by lazy { DeviceProfileStore(this) }
     private val appearanceStore by lazy { SettingsAppearanceStore(this) }
     private val airDropStore by lazy { AirDropSettingsStore(this) }
+    private val externalIconPackJump = mutableStateOf<ExternalIconPackJumpRequest?>(null)
+    private var externalJumpToken = 0L
+
+    private fun nextExternalJumpToken(): Long {
+        val now = SystemClock.elapsedRealtimeNanos().coerceAtLeast(1L)
+        val next = if (now > externalJumpToken) now else externalJumpToken + 1L
+        externalJumpToken = next
+        return next
+    }
+
+    private fun dispatchExternalIconPackIntent(incoming: Intent?) {
+        incoming ?: return
+        if ((incoming.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
+        val action = incoming.action
+        val targetPageExtra = runCatching { incoming.getStringExtra(EXTRA_TARGET_PAGE) }
+            .getOrNull()
+            ?.trim()
+            .orEmpty()
+        val isIconPackJump = action == ACTION_APPLY_ICON_PACK ||
+            targetPageExtra == "DESKTOP_CUSTOM_ICON_PACKS" ||
+            targetPageExtra == "DESKTOP_CUSTOM_ICONS"
+        if (!isIconPackJump) return
+
+        val targetPage = when (targetPageExtra) {
+            "DESKTOP_CUSTOM_ICONS" -> PageId.DESKTOP_CUSTOM_ICONS
+            else -> PageId.DESKTOP_CUSTOM_ICON_PACKS
+        }
+        val requestedPkg = runCatching { incoming.getStringExtra(EXTRA_ICON_PACK_PACKAGE) }
+            .getOrNull()
+            ?.trim()
+            ?.takeIf { pkg ->
+                pkg.isNotEmpty() && pkg.matches(Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+"))
+            }
+        externalIconPackJump.value = ExternalIconPackJumpRequest(
+            token = nextExternalJumpToken(),
+            targetPage = targetPage,
+            packageName = requestedPkg,
+        )
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) {
+            dispatchExternalIconPackIntent(intent)
+        }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
-        setContent { Root(hookStore, navigationStore, lockscreenCapsuleStore, cameraStore, deviceProfileStore, appearanceStore, airDropStore) }
+        setContent {
+            Root(
+                hookStore,
+                navigationStore,
+                lockscreenCapsuleStore,
+                cameraStore,
+                deviceProfileStore,
+                appearanceStore,
+                airDropStore,
+                externalIconPackJump = externalIconPackJump.value,
+                onConsumeExternalIconPackJump = { token ->
+                    if (externalIconPackJump.value?.token == token) {
+                        externalIconPackJump.value = null
+                    }
+                },
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        dispatchExternalIconPackIntent(intent)
     }
 
     override fun onStart() {
@@ -375,7 +450,7 @@ private enum class PageId {
     CAMERA_LEGENDARY_IMAGE,
     IOS_NOTIFICATION_CLOCK_GLASS, CONTROL_CENTER_TOP_BUTTONS, CONTROL_CENTER_TILE_LAYOUT, CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE, CONTROL_CENTER_TILE_GROUP, CONTROL_CENTER_MULTI_PAGE, CONTROL_CENTER_FOCUS_MODE, CONTROL_CENTER_FOCUS_MODE_EDITOR, CLASSIC_CONTROL_CENTER, CLASSIC_CONTROL_CENTER_PRESETS,
     GESTURE_HANDLE_STYLE, DESKTOP, DESKTOP_FOLDER, DESKTOP_DOCK, DESKTOP_ICONS_AND_MATERIAL, DESKTOP_LAUNCH_ANIMATION, DESKTOP_RECENTS, DESKTOP_SHORTCUT_MENU, DESKTOP_COMPATIBILITY, DESKTOP_SOLIDIFY, DESKTOP_MATERIAL, DESKTOP_CUSTOM_ICONS, DESKTOP_CUSTOM_ICON_PACKS,
-    ISLAND, ISLAND_COLLAPSED, ISLAND_EXPANDED, ISLAND_EXPANDED_BACKGROUND, ISLAND_NOTIFICATION, ISLAND_SIMULATION, IOS_NOTIFICATION_CENTER, IOS_NOTIFICATION_HEADER_SETTINGS, UNLOCK_ISLAND, NOTIFICATION_RESTRICTIONS, NOTIFICATION_MEDIA_CARD,
+    ISLAND, ISLAND_COLLAPSED, ISLAND_EXPANDED, ISLAND_EXPANDED_BACKGROUND, ISLAND_EXPANDED_GRADIENT, ISLAND_NOTIFICATION, ISLAND_SIMULATION, IOS_NOTIFICATION_CENTER, IOS_NOTIFICATION_HEADER_SETTINGS, UNLOCK_ISLAND, NOTIFICATION_RESTRICTIONS, NOTIFICATION_MEDIA_CARD,
     STATUS, STATUS_BAR_SECTION, CONTROL_CENTER_SECTION, STATUS_ADJUSTMENT, STATUS_BAR_LEFT_ICONS, STATUS_SIGNAL_CUSTOMIZATION, STATUS_SIGNAL_TUNING, CONTROL,
     LOCK, LOCK_APPEARANCE, LOCK_CLOCK_STATUS, LOCK_NOTIFICATION_ISLAND, LOCK_MEDIA, LOCK_WIDGETS, LOCK_BOTTOM_SHORTCUTS, LOCKSCREEN_MUSIC, LOCKSCREEN_LYRIC_SOURCES, LOCKSCREEN_LYRIC_OFFSETS, LOCKSCREEN_CAPSULE, LOCKSCREEN_SHORTCUT_BACKGROUND, LOCKSCREEN_CURTAIN_UNLOCK, LIFT_TO_WAKE_SCHEDULE, LOCKSCREEN_WIDGET_EDITOR, LOCKSCREEN_WIDGET_BACKGROUND, LYRIC_LIBRARY, RASTER_WALLPAPER,
     SUPER_XIAOAI, SUPER_XIAOAI_ASSISTANT, SUPER_XIAOAI_IME,
@@ -389,7 +464,7 @@ private enum class PageId {
     LEGAL_DISCLAIMER, LEGAL_PRIVACY, LEGAL_USER_AGREEMENT,
     SOFTWARE_UPDATE, UPDATE_LOG,
     REAR_SCREEN, REAR_SCREEN_GENERAL, REAR_SCREEN_AI_THEME, REAR_SCREEN_MUSIC_SECTION, REAR_SCREEN_SHELL, REAR_CUSTOM_CENTER, REAR_MUSIC_APPS, REAR_SWIPE_APP, REAR_MINI_PLAYER,
-    OTHER, OTHER_SCREEN_RECORDER, MI_SMART_CARD, MI_SMART_CARD_DISPLAY, OTHER_JOYOSE, OTHER_SYSTEM_APPS, OTHER_EXPERIMENTAL,
+    OTHER, OTHER_SCREEN_RECORDER, MI_SMART_CARD, MI_SMART_CARD_DISPLAY, OTHER_JOYOSE, OTHER_SYSTEM_APPS, OTHER_EXPERIMENTAL, AIRDROP,
     SIDEBAR, SIDEBAR_GLASS, PERSONAL_ASSISTANT, ASSISTANT_WIDGET_GLASS, WIDGETS, CONTACTS_DIALER, CONTACTS_DIALER_BACKGROUND, PORTAL, PORTAL_MATERIAL, APP_NAVIGATION, RESTART_SCOPES, DISCLAIMER, SIMULATE_MEDIA_NOTIFICATION, SIMULATE_ISLAND, MODULE_PRESET_IMPORT_PREVIEW,
     STATUS_MOBILE_NETWORK_TYPE_TUNING,
     CLOUD_CONTROL,
@@ -456,6 +531,7 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.ISLAND_COLLAPSED,
     PageId.ISLAND_EXPANDED,
     PageId.ISLAND_EXPANDED_BACKGROUND,
+    PageId.ISLAND_EXPANDED_GRADIENT,
     PageId.ISLAND_NOTIFICATION,
     PageId.ISLAND_SIMULATION,
     PageId.IOS_NOTIFICATION_CENTER,
@@ -557,6 +633,7 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.OTHER_JOYOSE,
     PageId.OTHER_SYSTEM_APPS,
     PageId.OTHER_EXPERIMENTAL,
+    PageId.AIRDROP,
     PageId.SIDEBAR,
     PageId.SIDEBAR_GLASS,
     PageId.PERSONAL_ASSISTANT,
@@ -882,6 +959,7 @@ private fun categoryDeepSearchItems(): List<CategorySearchItem> {
         entry("islandCollapsedPage", "超级岛收起态", PageId.ISLAND_COLLAPSED, ui),
         entry("islandExpandedPage", "超级岛展开态", PageId.ISLAND_EXPANDED, ui),
         entry("超级岛展开态背景参数", "超级岛展开态背景参数", PageId.ISLAND_EXPANDED_BACKGROUND, ui),
+        entry("expandedIslandGradientPage", "展开态背景渐变", PageId.ISLAND_EXPANDED_GRADIENT, ui),
         entry("unlockIslandPage", "解锁岛", PageId.UNLOCK_ISLAND, ui),
         entry("通知限制去除", "通知限制去除", PageId.NOTIFICATION_RESTRICTIONS, ui),
         entry("notificationMediaCard", "媒体卡片", PageId.NOTIFICATION_MEDIA_CARD, ui),
@@ -990,8 +1068,8 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.POWER_MENU -> "电源菜单 多功能菜单 关机 重启 recovery fastboot fastbootd edl 9008 power menu global actions"
     PageId.GESTURE_HANDLE_STYLE -> "手势提示线 小白条 gesture handle navigation bar"
     PageId.ISLAND -> "通知 超级岛 灵动岛 dynamic island notifications"
-    PageId.ISLAND_COLLAPSED -> "超级岛 收起态 胶囊 dynamic island collapsed capsule"
-    PageId.ISLAND_EXPANDED, PageId.ISLAND_EXPANDED_BACKGROUND -> "超级岛 展开态 背景 dynamic island expanded background"
+    PageId.ISLAND_COLLAPSED -> "超级岛 收起态 胶囊 横屏 左移 偏移 时钟 dynamic island collapsed capsule landscape left shift offset clock"
+    PageId.ISLAND_EXPANDED, PageId.ISLAND_EXPANDED_BACKGROUND, PageId.ISLAND_EXPANDED_GRADIENT -> "超级岛 展开态 背景 材质 柔光玻璃 液态玻璃 采样分辨率 采样率 折射强度 折射厚度 色散强度 渐变 线性渐变 横屏 左移 偏移 dynamic island expanded background material soft glass liquid glass sampling resolution rate refraction strength thickness dispersion gradient landscape left shift offset"
     PageId.IOS_NOTIFICATION_CENTER -> "苹果 通知中心 分段展开 清除按钮 ios notification center"
     PageId.IOS_NOTIFICATION_HEADER_SETTINGS -> "通知 横条 标题 清除 ios notification header clear"
     PageId.IOS_NOTIFICATION_CLOCK_GLASS -> "通知中心 大时钟 玻璃 notification clock glass"
@@ -1050,7 +1128,16 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.ENVIRONMENT_DETECTION -> "环境检测 root lsposed xposed bootloader environment detection"
     PageId.CLOUD_CONTROL -> "云控 cloud control"
     PageId.PRIVACY_GUARD -> "预装 隐私 拦截 privacy guard"
-    PageId.OTHER -> "其他 截屏 截图 录屏 屏幕录制 健康 互传 screenshot screen recorder health airdrop"
+    PageId.AIRDROP -> if (AIRDROP_SETTINGS_PAGE_VISIBLE) {
+        "隔空投送 小米互传 quick share airdrop xos mosey awdl ksu"
+    } else {
+        ""
+    }
+    PageId.OTHER -> if (AIRDROP_SETTINGS_PAGE_VISIBLE) {
+        "其他 截屏 截图 录屏 屏幕录制 健康 互传 screenshot screen recorder health airdrop"
+    } else {
+        "其他 截屏 截图 录屏 屏幕录制 健康 screenshot screen recorder health"
+    }
     else -> ""
 }
 
@@ -1118,6 +1205,8 @@ private fun Root(
     deviceProfiles: DeviceProfileStore,
     appearances: SettingsAppearanceStore,
     airDrop: AirDropSettingsStore,
+    externalIconPackJump: ExternalIconPackJumpRequest? = null,
+    onConsumeExternalIconPackJump: (Long) -> Unit = {},
 ) {
     val service by HookApplication.service.collectAsStateWithLifecycle()
     var settings by remember { mutableStateOf(hooks.settings) }
@@ -1590,6 +1679,8 @@ private fun Root(
                     StatusBarIconImportStore(context).syncRemote(currentService)
                     NotificationIslandSettingsStore(context).syncRemote(currentService)
                     ExpandedIslandGlassSettingsStore(context).syncRemote(currentService)
+                    ExpandedIslandLiquidGlassSettingsStore(context).syncRemote(currentService)
+                    ExpandedIslandGradientSettingsStore(context).syncRemote(currentService)
                     NotificationStackBlurSettingsStore(context).syncRemote(currentService)
                     ControlCenterHeaderHeightSettingsStore(context).syncRemote(currentService)
                     ControlCenterTileLayoutSettingsStore(context).syncRemote(currentService)
@@ -1609,6 +1700,7 @@ private fun Root(
                     ControlCenterTopContentSettingsStore(context).syncRemote(currentService)
                     IslandSmoothingSettingsStore(context).syncRemote(currentService)
                     IslandSpacingSettingsStore(context).syncRemote(currentService)
+                    MultiSmallIslandSettings.Store(context).syncRemote(currentService)
                     DynamicIslandAppearanceSettingsStore(context).syncRemote(currentService)
                     LockscreenFaceUnlockSettingsStore(context).syncRemote(currentService)
                     LockscreenCurtainUnlockSettingsStore(context).syncRemote(currentService)
@@ -1709,7 +1801,13 @@ private fun Root(
         Box(Modifier.fillMaxSize().blur(rootBlurRadius.dp)) {
         if (oobeVisible) {
             OobeFlow(
-                serviceConnected = service != null,
+                service = service,
+                themeMode = settings.themeMode,
+                onThemeModeChanged = { mode ->
+                    hooks.update(service) { it.copy(themeMode = mode) }
+                    settings = hooks.settings
+                },
+                appThemeStore = appThemeStore,
                 onLanguageChanged = { languageRevision++ },
                 onFinished = {
                     oobePreferences.edit().putBoolean("completed", true).apply()
@@ -1867,10 +1965,10 @@ private fun Root(
                 ModulePresetCodec.reset(context, service)
                 navigation.reload()
                 navigationSettings = navigation.settings
-                hooks.reload(); lockscreenCapsules.reload(); cameras.reload(); deviceProfiles.reload(); appearances.reload()
+                hooks.reload(); lockscreenCapsules.reload(); cameras.reload(); deviceProfiles.reload(); appearances.reload(); airDrop.reload()
                 musicStore.reload(); dockStore.reload(); homeRecentsStore.reload(); homeMultiSplitStore.reload(); homeFolderStore.reload(); homeMaterialStore.reload()
                 settings = hooks.settings; lockscreenCapsuleSettings = lockscreenCapsules.settings; cameraSettings = cameras.settings
-                deviceProfile = deviceProfiles.settings; appearance = appearances.settings; musicWhitelist = musicStore.apps
+                deviceProfile = deviceProfiles.settings; appearance = appearances.settings; airDropSettings = airDrop.settings; musicWhitelist = musicStore.apps
                 dockSettings = dockStore.settings; homeRecentsSettings = homeRecentsStore.settings; homeMultiSplitSettings = homeMultiSplitStore.settings
                 homeFolderSettings = homeFolderStore.settings; homeMaterialSettings = homeMaterialStore.settings
                 Toast.makeText(context, tr("已恢复默认配置", "已恢复默认配置"), Toast.LENGTH_SHORT).show()
@@ -1952,6 +2050,8 @@ private fun Root(
                 }
             },
             onEnterOobe = { showOobe = true },
+            externalIconPackJump = externalIconPackJump,
+            onConsumeExternalIconPackJump = onConsumeExternalIconPackJump,
         )
         qrShareRequest?.let { request ->
             QrShareDialog(
@@ -2061,6 +2161,8 @@ private fun Shell(
     onColorModeAssetAction: (String, Boolean, Boolean) -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onEnterOobe: () -> Unit,
+    externalIconPackJump: ExternalIconPackJumpRequest? = null,
+    onConsumeExternalIconPackJump: (Long) -> Unit = {},
 ) {
     val context = LocalContext.current
     val homeIconStyle = rememberModuleHomeIconStyle()
@@ -2115,6 +2217,9 @@ private fun Shell(
         }
     }
     val pageStack = remember { mutableStateListOf<PageId>() }
+    var lastHandledExternalJumpToken by rememberSaveable { mutableLongStateOf(0L) }
+    var externalIconPackPackage by remember { mutableStateOf<String?>(null) }
+    var externalIconPackToken by remember { mutableLongStateOf(0L) }
     val seamless = remember { SeamlessNavigationState() }
     val seamlessScope = rememberCoroutineScope()
     val seamlessEnabled = (context as MainActivity).sharedViewAnimations.enabled
@@ -2177,6 +2282,31 @@ private fun Shell(
                 pageStack += target
             }
             if (target == PageId.DISCLAIMER) disclaimerRead = true
+        }
+    }
+    LaunchedEffect(externalIconPackJump?.token) {
+        val req = externalIconPackJump ?: return@LaunchedEffect
+        if (req.token == lastHandledExternalJumpToken) {
+            onConsumeExternalIconPackJump(req.token)
+            return@LaunchedEffect
+        }
+        lastHandledExternalJumpToken = req.token
+        onConsumeExternalIconPackJump(req.token)
+        if (req.targetPage == PageId.DESKTOP_CUSTOM_ICON_PACKS && !req.packageName.isNullOrBlank()) {
+            externalIconPackPackage = req.packageName
+            externalIconPackToken = req.token
+        } else {
+            externalIconPackPackage = null
+            externalIconPackToken = 0L
+        }
+        closingOverlays.clear()
+        seamless.entries.clear()
+        ordinaryClosingIndex = -1
+        navigatingForward = true
+        pageStack.clear()
+        pageStack += PageId.DESKTOP_CUSTOM_ICONS
+        if (req.targetPage == PageId.DESKTOP_CUSTOM_ICON_PACKS) {
+            pageStack += PageId.DESKTOP_CUSTOM_ICON_PACKS
         }
     }
     LaunchedEffect(modulePresetImportPreview) {
@@ -2247,10 +2377,8 @@ private fun Shell(
     )
     val backdrop = rememberLayerBackdrop()
     val rootMiuixSurface = MiuixTheme.colorScheme.surface
-    val rootMiuixBackdrop = rememberMiuixLayerBackdrop {
-        drawRect(rootMiuixSurface)
-        drawContent()
-    }
+    // miuix 0.9.5-rc06: backgroundColor is painted before the auto-recorded content.
+    val rootMiuixBackdrop = rememberMiuixLayerBackdrop(backgroundColor = rootMiuixSurface)
     var homeSearchActive by remember { mutableStateOf(false) }
     var homeSearchExpanded by remember { mutableStateOf(false) }
     var homeSearchProgress by remember { mutableFloatStateOf(0f) }
@@ -2332,6 +2460,14 @@ private fun Shell(
                 updateScreenRecorder = updateScreenRecorder,
                 suggestedRestartTargets = suggestedRestartTargets,
                 onRestartedTargets = onRestartedTargets,
+                externalIconPackPackage = externalIconPackPackage,
+                externalIconPackToken = externalIconPackToken,
+                onConsumeExternalIconPack = { consumedToken ->
+                    if (externalIconPackToken == consumedToken) {
+                        externalIconPackPackage = null
+                        externalIconPackToken = 0L
+                    }
+                },
         )
         }
     }
@@ -3365,12 +3501,17 @@ private fun OtherSectionPage(
                         temperatureSettings = temperatureStore.settings
                     },
                 )
-                SwitchPreference(
-                    title = tr("强制启用隔空投送", "强制启用隔空投送"),
-                    summary = tr("启用小米互传的 Apple 设备入口并修正设备发现。收发文件仍需系统提供 AWDL 无线连接。", "启用小米互传的 Apple 设备入口并修正设备发现。收发文件仍需系统提供 AWDL 无线连接。"),
-                    checked = airDropSettings.forceEnable,
-                    onCheckedChange = { enabled -> updateAirDrop { it.copy(forceEnable = enabled) } },
-                )
+                if (AIRDROP_SETTINGS_PAGE_VISIBLE) {
+                    SharedViewArrowPreference(
+                        title = tr("airdrop_page_title", "隔空投送"),
+                        summary = if (airDropSettings.forceEnable) {
+                            airDropChannelLabel(airDropSettings.channelMode)
+                        } else {
+                            tr("airdrop_tier_inactive", "未启用")
+                        },
+                        onClick = { open(PageId.AIRDROP) },
+                    )
+                }
             }
         }
         if (section == PageId.OTHER_EXPERIMENTAL) item {
@@ -5341,6 +5482,7 @@ private fun DesktopIconsAndMaterialPage(
                     summary = tr("home_custom_icons_entry_summary", "自定义单个应用图标或应用第三方图标包，支持丰富的渲染参数"),
                     onClick = { openPage(PageId.DESKTOP_CUSTOM_ICONS) },
                 )
+                ClockSecondPreferenceRows()
             }
         }
     }
@@ -7092,6 +7234,9 @@ private fun Detail(
     modulePresetImportPreview: ModulePresetCodec.Preview?,
     onConfirmModulePresetImport: () -> Unit,
     onCancelModulePresetImport: () -> Unit,
+    externalIconPackPackage: String? = null,
+    externalIconPackToken: Long = 0L,
+    onConsumeExternalIconPack: (Long) -> Unit = {},
 ) {
     when (page) {
         PageId.MODULE_SAFETY -> ModuleSafetyPage(
@@ -7123,7 +7268,12 @@ private fun Detail(
             openIconPackManager = { openPage(PageId.DESKTOP_CUSTOM_ICON_PACKS) },
             back = back,
         )
-        PageId.DESKTOP_CUSTOM_ICON_PACKS -> HomeIconPackManagerPage(back)
+        PageId.DESKTOP_CUSTOM_ICON_PACKS -> HomeIconPackManagerPage(
+            back = back,
+            initialPackPackage = externalIconPackPackage,
+            initialPackRequestToken = externalIconPackToken,
+            onConsumeInitialPack = onConsumeExternalIconPack,
+        )
         PageId.SHADE_PRESETS -> ShadePresets(settings, update, presetActions, back)
         PageId.SOFT_GLASS_PARAMETERS -> SoftGlassParametersPage(openPage, back)
         PageId.SOFT_GLASS_PRESETS -> SoftGlassPresetsPage(back)
@@ -7141,6 +7291,7 @@ private fun Detail(
         PageId.ISLAND_COLLAPSED -> IslandCollapsedPage(back)
         PageId.ISLAND_EXPANDED -> IslandExpandedPage(openPage, back)
         PageId.ISLAND_EXPANDED_BACKGROUND -> IslandExpandedBackgroundPage(back)
+        PageId.ISLAND_EXPANDED_GRADIENT -> IslandExpandedGradientPage(back)
         PageId.IOS_NOTIFICATION_CENTER -> IosNotificationCenterPage(openPage, back)
         PageId.IOS_NOTIFICATION_HEADER_SETTINGS -> IosNotificationHeaderSettingsPage(back)
         PageId.IOS_NOTIFICATION_CLOCK_GLASS -> IosNotificationClockGlassPage(back)
@@ -7270,6 +7421,7 @@ private fun Detail(
         PageId.OTHER_JOYOSE,
         PageId.OTHER_SYSTEM_APPS,
         PageId.OTHER_EXPERIMENTAL -> OtherSectionPage(page, airDropSettings, updateAirDrop, openPage, back)
+        PageId.AIRDROP -> AirDropSettingsPage(airDropSettings, updateAirDrop, back)
         PageId.ENVIRONMENT_DETECTION -> EnvironmentDetectionPage(back)
         PageId.CLOUD_CONTROL -> CloudControlPage(back)
         PageId.PRIVACY_GUARD -> PrivacyGuardPage(back)
@@ -10421,6 +10573,10 @@ private fun IslandCollapsedPage(back: () -> Unit) = AppPage(
     var smoothingSettings by remember { mutableStateOf(smoothingStore.settings) }
     val spacingStore = remember(context) { IslandSpacingSettingsStore(context) }
     var spacingSettings by remember { mutableStateOf(spacingStore.settings) }
+    val multiSmallStore = remember(context) { MultiSmallIslandSettings.Store(context) }
+    var multiSmallSettings by remember { mutableStateOf(multiSmallStore.settings) }
+    val landscapeShiftStore = remember(context) { LandscapeIslandShiftSettingsStore(context) }
+    var landscapeShiftSettings by remember { mutableStateOf(landscapeShiftStore.settings) }
     val appearanceStore = remember(context) { DynamicIslandAppearanceSettingsStore(context) }
     var appearanceSettings by remember { mutableStateOf(appearanceStore.settings) }
     fun updateWidth(transform: (IslandWidthSettings) -> IslandWidthSettings) {
@@ -10430,6 +10586,14 @@ private fun IslandCollapsedPage(back: () -> Unit) = AppPage(
     fun updateSpacing(transform: (IslandSpacingSettings) -> IslandSpacingSettings) {
         spacingStore.update(service, transform)
         spacingSettings = spacingStore.settings
+    }
+    fun updateMultiSmall(transform: (MultiSmallIslandConfig) -> MultiSmallIslandConfig) {
+        multiSmallStore.update(service, transform)
+        multiSmallSettings = multiSmallStore.settings
+    }
+    fun updateLandscapeShift(transform: (LandscapeIslandShiftSettings) -> LandscapeIslandShiftSettings) {
+        landscapeShiftStore.update(service, transform)
+        landscapeShiftSettings = landscapeShiftStore.settings
     }
     fun updateSmoothing(transform: (IslandSmoothingSettings) -> IslandSmoothingSettings) {
         smoothingStore.update(service, transform)
@@ -10446,6 +10610,10 @@ private fun IslandCollapsedPage(back: () -> Unit) = AppPage(
         smoothingSettings = smoothingStore.settings
         service?.let(spacingStore::syncRemote)
         spacingSettings = spacingStore.settings
+        service?.let(multiSmallStore::syncRemote)
+        multiSmallSettings = multiSmallStore.settings
+        service?.let(landscapeShiftStore::syncRemote)
+        landscapeShiftSettings = landscapeShiftStore.settings
         service?.let(appearanceStore::syncRemote)
         appearanceSettings = appearanceStore.settings
     }
@@ -10509,6 +10677,31 @@ private fun IslandCollapsedPage(back: () -> Unit) = AppPage(
             }
         }
         item {
+            Group(tr("islandMultiSmallGroup", "多小岛")) {
+                SwitchPreference(
+                    title = tr("islandMultiSmallEnabled", "允许同时显示两个小岛"),
+                    summary = tr("islandMultiSmallEnabledSummary", "存在三个及以上超级岛活动时，在主岛左侧显示第二个收起态小岛，并自动居中主岛与让位时钟"),
+                    checked = multiSmallSettings.enabled,
+                    onCheckedChange = { enabled -> updateMultiSmall { it.copy(enabled = enabled) } },
+                )
+                SwitchPreference(
+                    title = tr("islandExpandAllOnLongPress", "长按展开所有超级岛"),
+                    summary = tr("islandExpandAllOnLongPressSummary", "长按任意收起态超级岛时，将当前所有超级岛纵向排列同时展开"),
+                    checked = multiSmallSettings.expandAllOnLongPress,
+                    onCheckedChange = { enabled -> updateMultiSmall { it.copy(expandAllOnLongPress = enabled) } },
+                )
+                AnimatedVisibility(visible = multiSmallSettings.expandAllOnLongPress) {
+                    ParameterIntSlide(
+                        title = tr("islandExpandAllCardGap", "多岛展开卡片间距"),
+                        value = multiSmallSettings.expandAllCardGapDp,
+                        range = MultiSmallIslandSettings.EXPAND_ALL_CARD_GAP_RANGE,
+                        suffix = " dp",
+                        defaultValue = MultiSmallIslandSettings.DEFAULT_EXPAND_ALL_CARD_GAP_DP,
+                    ) { gapDp -> updateMultiSmall { it.copy(expandAllCardGapDp = gapDp) } }
+                }
+            }
+        }
+        item {
             Group(tr("islandSpacingGroup", "岛间距")) {
                 SwitchPreference(
                     title = tr("islandSpacingEnabled", "自定义大小岛间距"),
@@ -10526,6 +10719,40 @@ private fun IslandCollapsedPage(back: () -> Unit) = AppPage(
                 }
             }
         }
+        item {
+            Group(tr("islandLandscapeShiftGroup", "横屏左移")) {
+                SwitchPreference(
+                    title = tr("islandLandscapeCollapsedShiftEnabled", "横屏时收起态左移"),
+                    summary = tr("islandLandscapeCollapsedShiftSummary", "横屏状态下将收起态超级岛移至状态栏左侧"),
+                    checked = landscapeShiftSettings.collapsedEnabled,
+                    onCheckedChange = { enabled -> updateLandscapeShift { it.copy(collapsedEnabled = enabled) } },
+                )
+                AnimatedVisibility(visible = landscapeShiftSettings.collapsedEnabled) {
+                    Column {
+                        SwitchPreference(
+                            title = tr("islandLandscapeCollapsedAnchorClock", "紧贴状态栏时钟右侧"),
+                            summary = tr("islandLandscapeCollapsedAnchorClockSummary", "自动跟随横屏状态栏时钟位置并紧挨其右侧排列；关闭后以屏幕左侧安全区为起点"),
+                            checked = landscapeShiftSettings.collapsedAnchorClock,
+                            onCheckedChange = { enabled -> updateLandscapeShift { it.copy(collapsedAnchorClock = enabled) } },
+                        )
+                        ParameterIntSlide(
+                            title = tr("islandLandscapeOffsetX", "水平位置偏移"),
+                            value = landscapeShiftSettings.collapsedOffsetXDp,
+                            range = LANDSCAPE_ISLAND_COLLAPSED_OFFSET_X_RANGE,
+                            suffix = " dp",
+                            defaultValue = LANDSCAPE_ISLAND_COLLAPSED_OFFSET_X_DEFAULT,
+                        ) { offset -> updateLandscapeShift { it.copy(collapsedOffsetXDp = offset) } }
+                        ParameterIntSlide(
+                            title = tr("islandLandscapeOffsetY", "垂直位置偏移"),
+                            value = landscapeShiftSettings.collapsedOffsetYDp,
+                            range = LANDSCAPE_ISLAND_COLLAPSED_OFFSET_Y_RANGE,
+                            suffix = " dp",
+                            defaultValue = LANDSCAPE_ISLAND_COLLAPSED_OFFSET_Y_DEFAULT,
+                        ) { offset -> updateLandscapeShift { it.copy(collapsedOffsetYDp = offset) } }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -10535,6 +10762,18 @@ private fun IslandExpandedPage(openPage: (PageId) -> Unit, back: () -> Unit) = A
     back,
     restartScopes = setOf(ScopeApplication.SYSTEM_UI),
 ) { p, scroll ->
+    val context = LocalContext.current
+    val service by HookApplication.service.collectAsStateWithLifecycle()
+    val landscapeShiftStore = remember(context) { LandscapeIslandShiftSettingsStore(context) }
+    var landscapeShiftSettings by remember { mutableStateOf(landscapeShiftStore.settings) }
+    fun updateLandscapeShift(transform: (LandscapeIslandShiftSettings) -> LandscapeIslandShiftSettings) {
+        landscapeShiftStore.update(service, transform)
+        landscapeShiftSettings = landscapeShiftStore.settings
+    }
+    LaunchedEffect(service) {
+        service?.let(landscapeShiftStore::syncRemote)
+        landscapeShiftSettings = landscapeShiftStore.settings
+    }
     val (s, update) = rememberNotificationIslandSettings()
     AppList(p, scroll, 28) {
         item {
@@ -10554,6 +10793,11 @@ private fun IslandExpandedPage(openPage: (PageId) -> Unit, back: () -> Unit) = A
                         onClick = { openPage(PageId.ISLAND_EXPANDED_BACKGROUND) },
                     )
                 }
+                SharedViewArrowPreference(
+                    title = tr("expandedIslandGradientPage", "展开态背景渐变"),
+                    summary = tr("expandedIslandGradientEntrySummary", "为超级岛展开态叠加线性渐变遮罩并自定义颜色与过渡"),
+                    onClick = { openPage(PageId.ISLAND_EXPANDED_GRADIENT) },
+                )
             }
         }
         item {
@@ -10583,6 +10827,40 @@ private fun IslandExpandedPage(openPage: (PageId) -> Unit, back: () -> Unit) = A
                 )
             }
         }
+        item {
+            Group(tr("islandLandscapeShiftGroup", "横屏左移")) {
+                SwitchPreference(
+                    title = tr("islandLandscapeExpandedShiftEnabled", "横屏时展开态左移"),
+                    summary = tr("islandLandscapeExpandedShiftSummary", "横屏状态下将展开态超级岛卡片移至屏幕左侧"),
+                    checked = landscapeShiftSettings.expandedEnabled,
+                    onCheckedChange = { enabled -> updateLandscapeShift { it.copy(expandedEnabled = enabled) } },
+                )
+                AnimatedVisibility(visible = landscapeShiftSettings.expandedEnabled) {
+                    Column {
+                        SwitchPreference(
+                            title = tr("islandLandscapeExpandedAlignCollapsed", "对齐收起态左边缘"),
+                            summary = tr("islandLandscapeExpandedAlignCollapsedSummary", "开启后以横屏收起态左边缘为基准；关闭或收起态未左移时以屏幕左侧安全区为基准"),
+                            checked = landscapeShiftSettings.expandedAlignWithCollapsed,
+                            onCheckedChange = { enabled -> updateLandscapeShift { it.copy(expandedAlignWithCollapsed = enabled) } },
+                        )
+                        ParameterIntSlide(
+                            title = tr("islandLandscapeOffsetX", "水平位置偏移"),
+                            value = landscapeShiftSettings.expandedOffsetXDp,
+                            range = LANDSCAPE_ISLAND_EXPANDED_OFFSET_X_RANGE,
+                            suffix = " dp",
+                            defaultValue = LANDSCAPE_ISLAND_EXPANDED_OFFSET_X_DEFAULT,
+                        ) { offset -> updateLandscapeShift { it.copy(expandedOffsetXDp = offset) } }
+                        ParameterIntSlide(
+                            title = tr("islandLandscapeOffsetY", "垂直位置偏移"),
+                            value = landscapeShiftSettings.expandedOffsetYDp,
+                            range = LANDSCAPE_ISLAND_EXPANDED_OFFSET_Y_RANGE,
+                            suffix = " dp",
+                            defaultValue = LANDSCAPE_ISLAND_EXPANDED_OFFSET_Y_DEFAULT,
+                        ) { offset -> updateLandscapeShift { it.copy(expandedOffsetYDp = offset) } }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -10591,44 +10869,96 @@ private fun IslandExpandedBackgroundPage(back: () -> Unit) {
     val context = LocalContext.current
     val service by HookApplication.service.collectAsStateWithLifecycle()
     val store = remember(context) { ExpandedIslandGlassSettingsStore(context) }
+    val liquidStore = remember(context) { ExpandedIslandLiquidGlassSettingsStore(context) }
     var state by remember { mutableStateOf(store.settings) }
+    var liquidState by remember { mutableStateOf(liquidStore.settings) }
     val changed = LocalNotificationSettingsChanged.current
     val (s, update) = rememberNotificationIslandSettings()
-    LaunchedEffect(service) { service?.let { store.syncRemote(it); state = store.settings } }
+    DisposableEffect(liquidStore) {
+        val preferences = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key.startsWith(EXPANDED_ISLAND_LIQUID_GLASS_PREFIX)) {
+                liquidStore.reload()
+                liquidState = liquidStore.settings
+            }
+        }
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    LaunchedEffect(service) {
+        service?.let {
+            store.syncRemote(it)
+            state = store.settings
+            liquidStore.syncRemote(it)
+            liquidState = liquidStore.settings
+        }
+    }
     fun updateGlass(transform: (ExpandedIslandGlassSettings) -> ExpandedIslandGlassSettings) {
         store.update(service, transform)
         state = store.settings
         changed()
     }
+    fun updateLiquid(transform: (ExpandedIslandLiquidGlassSettings) -> ExpandedIslandLiquidGlassSettings) {
+        val before = liquidStore.settings
+        liquidStore.update(service, transform)
+        liquidState = liquidStore.settings
+        if (before != liquidState) changed()
+    }
     AppPage(tr("超级岛展开态背景参数", "超级岛展开态背景参数"), back, restartScopes = setOf(ScopeApplication.SYSTEM_UI)) { p, scroll ->
         AppList(p, scroll, 28) {
             item {
-                Group(tr("柔光玻璃", "柔光玻璃")) {
-                    SwitchPreference(
-                        title = tr("使用全局柔光玻璃参数", "使用全局柔光玻璃参数"),
-                        checked = state.useGlobal,
-                        onCheckedChange = { value -> updateGlass { it.copy(useGlobal = value) } },
+                Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
+                    OverlayDropdownPreference(
+                        title = tr("expandedIslandBackgroundMaterial", "超级岛展开态背景材质"),
+                        items = listOf(
+                            tr("followSystem", "跟随系统"),
+                            tr("expandedIslandMaterialLiquidGlass", "液态玻璃"),
+                        ),
+                        selectedIndex = if (liquidState.materialMode == ExpandedIslandMaterialMode.LIQUID_GLASS) 1 else 0,
+                        onSelectedIndexChange = { index ->
+                            val mode = if (index == 1) {
+                                ExpandedIslandMaterialMode.LIQUID_GLASS
+                            } else {
+                                ExpandedIslandMaterialMode.FOLLOW_SYSTEM
+                            }
+                            updateLiquid { it.copy(materialMode = mode) }
+                        },
                     )
-                    AnimatedVisibility(
-                        visible = !state.useGlobal,
-                        enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
-                        exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
-                    ) {
-                        SoftGlassMaterialSliders(state.glass, includeBackdrop = false) { transform ->
-                            updateGlass { it.copy(glass = transform(it.glass)) }
+                }
+            }
+            if (liquidState.materialMode == ExpandedIslandMaterialMode.FOLLOW_SYSTEM) {
+                item {
+                    Group(tr("柔光玻璃", "柔光玻璃")) {
+                        SwitchPreference(
+                            title = tr("使用全局柔光玻璃参数", "使用全局柔光玻璃参数"),
+                            checked = state.useGlobal,
+                            onCheckedChange = { value -> updateGlass { it.copy(useGlobal = value) } },
+                        )
+                        AnimatedVisibility(
+                            visible = !state.useGlobal,
+                            enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
+                            exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
+                        ) {
+                            SoftGlassMaterialSliders(state.glass, includeBackdrop = false) { transform ->
+                                updateGlass { it.copy(glass = transform(it.glass)) }
+                            }
                         }
                     }
                 }
-            }
-            item {
-                Group(tr("islandExpandedBackgroundGroup", "背景")) {
-                    ParameterIntSlide(
-                        tr("背景不透明度", "背景不透明度"),
-                        s.expandedIslandBackgroundOpacity,
-                        0..100,
-                        "%",
-                        defaultValue = 97,
-                    ) { value -> update { it.copy(expandedIslandBackgroundOpacity = value) } }
+                item {
+                    Group(tr("islandExpandedBackgroundGroup", "背景")) {
+                        ParameterIntSlide(
+                            tr("背景不透明度", "背景不透明度"),
+                            s.expandedIslandBackgroundOpacity,
+                            0..100,
+                            "%",
+                            defaultValue = 97,
+                        ) { value -> update { it.copy(expandedIslandBackgroundOpacity = value) } }
+                    }
+                }
+            } else {
+                item {
+                    ExpandedIslandLiquidGlassControls(liquidState, ::updateLiquid)
                 }
             }
         }
@@ -10971,6 +11301,7 @@ private fun StatusSectionPage(
     }
     var showControlCenterClockFormatDialog by remember { mutableStateOf(false) }
     var showDualSimLabelDialog by remember { mutableStateOf(false) }
+    var showNetworkTypeDialog by remember { mutableStateOf(false) }
     fun updateControlCenterClock(transform: (ControlCenterClockSettings) -> ControlCenterClockSettings) {
         controlCenterClockStore.update(service, transform)
         controlCenterClockSettings = controlCenterClockStore.settings
@@ -11270,6 +11601,38 @@ private fun StatusSectionPage(
                             summary = "${controlCenterTopContentSettings.sim1Label.ifBlank { "1" }} / ${controlCenterTopContentSettings.sim2Label.ifBlank { "2" }}",
                             onClick = { showDualSimLabelDialog = true },
                         )
+                        SharedViewArrowPreference(
+                            title = tr("controlCenterSignalCustomNetworkType", "自定义移动网络类型"),
+                            summary = run {
+                                val followReal = tr("controlCenterSignalNetworkTypeFollowReal", "真实类型")
+                                val sim1 = controlCenterTopContentSettings.sim1NetworkType.ifBlank { followReal }
+                                val sim2 = controlCenterTopContentSettings.sim2NetworkType.ifBlank { followReal }
+                                "$sim1 / $sim2"
+                            },
+                            onClick = { showNetworkTypeDialog = true },
+                        )
+                        SwitchPreference(
+                            title = tr("controlCenterSignalShrink5gaA", "数据网络类型为 5GA 时缩小 \"A\""),
+                            checked = controlCenterTopContentSettings.shrink5gaA,
+                            onCheckedChange = { enabled ->
+                                updateControlCenterTopContent { it.copy(shrink5gaA = enabled) }
+                            },
+                        )
+                        AnimatedVisibility(
+                            visible = controlCenterTopContentSettings.shrink5gaA,
+                            enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
+                            exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
+                        ) {
+                            ParameterIntSlide(
+                                title = tr("controlCenterSignal5gaAScale", "字母 \"A\" 大小缩放"),
+                                value = controlCenterTopContentSettings.shrink5gaAScale,
+                                range = CONTROL_CENTER_SIGNAL_5GA_A_SCALE_MIN..CONTROL_CENTER_SIGNAL_5GA_A_SCALE_MAX,
+                                suffix = "%",
+                                defaultValue = 0,
+                            ) { value ->
+                                updateControlCenterTopContent { it.copy(shrink5gaAScale = value) }
+                            }
+                        }
                         SwitchPreference(
                             title = tr("controlCenterSignalBatteryPercentLeft", "独立电池百分比显示在电池左侧"),
                             checked = controlCenterTopContentSettings.batteryPercentLeft,
@@ -11440,6 +11803,17 @@ private fun StatusSectionPage(
             },
         )
     }
+    if (showNetworkTypeDialog && controlCenterTopContentSettings.mode == CONTROL_CENTER_TOP_CONTENT_SIGNAL) {
+        ControlCenterNetworkTypeDialog(
+            sim1Current = controlCenterTopContentSettings.sim1NetworkType,
+            sim2Current = controlCenterTopContentSettings.sim2NetworkType,
+            onDismiss = { showNetworkTypeDialog = false },
+            onSave = { sim1, sim2 ->
+                updateControlCenterTopContent { it.copy(sim1NetworkType = sim1, sim2NetworkType = sim2) }
+                showNetworkTypeDialog = false
+            },
+        )
+    }
     if (showCarrierTextDialog && controlCenterTopContentSettings.mode != CONTROL_CENTER_TOP_CONTENT_SIGNAL) {
         DeviceProfileFieldDialog(
             title = tr("controlCenterCarrierCustom", "自定义运营商文本"),
@@ -11480,6 +11854,42 @@ private fun ControlCenterDualSimLabelDialog(
             value = sim2,
             onValueChange = { sim2 = limitControlCenterSimBadgeLabel(it) },
             label = tr("controlCenterSignalSim2Label", "卡 2 文本（留空显示 2）"),
+            singleLine = true,
+        )
+    }
+}
+
+@Composable
+private fun ControlCenterNetworkTypeDialog(
+    sim1Current: String,
+    sim2Current: String,
+    onDismiss: () -> Unit,
+    onSave: (String, String) -> Unit,
+) {
+    var sim1 by remember(sim1Current) { mutableStateOf(sim1Current) }
+    var sim2 by remember(sim2Current) { mutableStateOf(sim2Current) }
+    AppInputSheet(
+        show = true,
+        title = tr("controlCenterSignalCustomNetworkType", "自定义移动网络类型"),
+        onDismissRequest = onDismiss,
+        onConfirm = {
+            onSave(
+                normalizeControlCenterNetworkTypeCustom(sim1),
+                normalizeControlCenterNetworkTypeCustom(sim2),
+            )
+        },
+        confirmLabel = tr("保存", "保存"),
+    ) {
+        MochiFormField(
+            value = sim1,
+            onValueChange = { sim1 = it.replace('\n', ' ').replace('\r', ' ').take(MAX_CONTROL_CENTER_NETWORK_TYPE_CHARS) },
+            label = tr("controlCenterSignalSim1NetworkType", "卡 1 移动网络类型（留空显示真实类型）"),
+            singleLine = true,
+        )
+        MochiFormField(
+            value = sim2,
+            onValueChange = { sim2 = it.replace('\n', ' ').replace('\r', ' ').take(MAX_CONTROL_CENTER_NETWORK_TYPE_CHARS) },
+            label = tr("controlCenterSignalSim2NetworkType", "卡 2 移动网络类型（留空显示真实类型）"),
             singleLine = true,
         )
     }
@@ -12175,6 +12585,7 @@ private fun Lock(
         ScopeApplication.AOD,
     ),
 ) { p, scroll ->
+    val context = LocalContext.current
     AppList(p, scroll, 28) {
         item {
             Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
@@ -12191,6 +12602,18 @@ private fun Lock(
                     onClick = { open(PageId.LOCK_NOTIFICATION_ISLAND) },
                 )
                 SharedViewArrowPreference(
+                    title = tr("htTransitOpenSettings", "导航岛设置"),
+                    summary = tr("htTransitOpenSettingsSummary", "高德导航超级岛、步行导航与骑行退出；修改后重启系统界面生效"),
+                    onClick = {
+                        openBundledSettings(
+                            context,
+                            "io.github.amadeusssssss.hypertransit.MainActivity",
+                            "导航岛设置",
+                        )
+                    },
+                )
+                LockNavMapSwitch()
+                SharedViewArrowPreference(
                     title = tr("lockscreenMediaFeatures", "锁屏媒体"),
                     onClick = { open(PageId.LOCK_MEDIA) },
                 )
@@ -12205,6 +12628,47 @@ private fun Lock(
             }
         }
     }
+}
+
+@Composable
+private fun LockNavMapSwitch() {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var state by remember { mutableStateOf<com.os4.musiccover.ModuleBridge.State?>(null) }
+    LaunchedEffect(Unit) {
+        val queried = withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { com.os4.musiccover.ModuleBridge.query(context) }.getOrNull()
+        }
+        if (queried != null) state = queried
+    }
+    val current = state
+    val alive = current?.alive == true
+    SwitchPreference(
+        title = tr("hcLockNavMapTitle", "锁屏导航地图"),
+        summary = when {
+            current == null -> tr("hcLockNavMapLoading", "正在读取音乐增强模块状态…")
+            !alive -> tr(
+                "hcLockNavMapDead",
+                "需开启“锁屏媒体 → 增强音乐引擎”并重启系统界面后可用；也可进入音乐锁屏增强设置开启。",
+            )
+            current.amapMap -> tr(
+                "hcLockNavMapOnSummary",
+                "步行/骑行导航时由高德直接把地图投到锁屏并保持锁屏；无需 Hook 高德主体（导航岛仍需 Hook）。",
+            )
+            else -> tr(
+                "hcLockNavMapOffSummary",
+                "通过高德 Messenger 协议由高德自投地图画面到锁屏 SurfaceView，配合 LockHold 保持锁屏，免 Hook 高德主体。",
+            )
+        },
+        checked = current?.amapMap == true,
+        enabled = alive,
+        onCheckedChange = { on ->
+            state = current?.copy(amapMap = on)
+            scope.launch {
+                runCatching { com.os4.musiccover.ModuleBridge.setAmapMap(context, on) }
+            }
+        },
+    )
 }
 
 @Composable
@@ -12995,13 +13459,16 @@ private fun MusicLockscreenPage(
     ) { padding, scroll ->
         AppList(padding, scroll, 28) {
             item {
+                MusicEnginePreference()
+            }
+            item {
                 Group(tr("musicMaster", "音乐锁屏总开关")) {
                     SwitchPreference(
                         title = tr("musicMaster", "音乐锁屏总开关"),
                         summary = when {
-                            conflicts.musicBlocked -> tr("musicHmcAllConflict", "检测到 HMC 已启用音乐锁屏和歌词，已自动停用对应功能")
-                            conflicts.coverConflict -> tr("musicHmcCoverConflict", "检测到 HMC 已启用音乐锁屏，已停用本模块封面和壁纸替换")
-                            conflicts.lyricsConflict -> tr("musicHmcLyricsConflict", "检测到 HMC 已启用锁屏歌词，已停用本模块锁屏歌词")
+                            conflicts.musicBlocked -> tr("musicHmcAllConflict", "检测到增强引擎已启用音乐锁屏和歌词，已自动停用对应功能")
+                            conflicts.coverConflict -> tr("musicHmcCoverConflict", "检测到增强引擎已启用音乐锁屏，已停用本模块封面和壁纸替换")
+                            conflicts.lyricsConflict -> tr("musicHmcLyricsConflict", "检测到增强引擎已启用锁屏歌词，已停用本模块锁屏歌词")
                             else -> tr("musicMasterSummary", "统一控制音乐锁屏和锁屏歌词；关闭后隐藏下方设置")
                         },
                         checked = visible,
@@ -13025,7 +13492,7 @@ private fun MusicLockscreenPage(
                         Group(tr("音乐锁屏", "音乐锁屏")) {
                             SwitchPreference(
                                 title = tr("音乐锁屏", "音乐锁屏"),
-                                summary = if (conflicts.coverConflict) tr("musicHmcCoverConflict", "检测到 HMC 已启用音乐锁屏，已停用本模块封面和壁纸替换")
+                                summary = if (conflicts.coverConflict) tr("musicHmcCoverConflict", "检测到增强引擎已启用音乐锁屏，已停用本模块封面和壁纸替换")
                                     else tr("需要同时重启“系统界面”和“壁纸”应用", "需要同时重启“系统界面”和“壁纸”应用"),
                                 checked = s.lockscreenMusicLockscreenEnabled && !conflicts.coverConflict,
                                 enabled = !conflicts.coverConflict,
@@ -13042,7 +13509,7 @@ private fun MusicLockscreenPage(
                         Group(tr("锁屏歌词", "锁屏歌词")) {
                             SwitchPreference(
                                 title = tr("锁屏歌词", "锁屏歌词"),
-                                summary = if (conflicts.lyricsConflict) tr("musicHmcLyricsConflict", "检测到 HMC 已启用锁屏歌词，已停用本模块锁屏歌词")
+                                summary = if (conflicts.lyricsConflict) tr("musicHmcLyricsConflict", "检测到增强引擎已启用锁屏歌词，已停用本模块锁屏歌词")
                                     else tr("hmcLyricsSummary", "支持歌词库、播放器歌词、词幕和在线歌词"),
                                 checked = s.lockscreenMusicLyricsEnabled && !conflicts.lyricsConflict,
                                 enabled = !conflicts.lyricsConflict,
@@ -15472,7 +15939,7 @@ private fun ShortcutBackgroundColorDialog(
 }
 
 @Composable
-private fun ThemeSeedColorPreference(
+internal fun ThemeSeedColorPreference(
     title: String,
     color: Int,
     onPreviewColor: (Int) -> Unit,
@@ -17100,6 +17567,20 @@ private fun openProjects() = listOf(
     OpenProject("AndroidX", tr("\u591a\u4e2a\u7ec4\u4ef6", "\u591a\u4e2a\u7ec4\u4ef6"), tr("Activity\u3001Lifecycle\u3001Core \u7b49 Android \u57fa\u7840\u5e93", "Activity\u3001Lifecycle\u3001Core \u7b49 Android \u57fa\u7840\u5e93"), "https://github.com/androidx/androidx"),
     OpenProject(tr("HyperMusicCover", "HyperMusicCover"), tr("hmcSnapshot", "源码快照 2026-10-30"), tr("hmcAttribution", "音乐锁屏、歌词与锁屏胶囊；保留旧通知中心实现"), "https://github.com/zyl6932/HyperMusicCover", tr("hmcLicense", "AGPL-3.0-only；部分代码为 Apache-2.0 / GPL-3.0")),
     OpenProject(
+        tr("hmcEnhancedName", "HyperMusicCover-Enhanced"),
+        tr("hmcEnhancedVersion", "1.2.0（内置）"),
+        tr("hmcEnhancedAttribution", "增强音乐引擎：平板适配、小米沉浸歌词、锁屏封面/胶囊/播放器自定义与液态玻璃等，在 HyperChanger 内以增强引擎提供。"),
+        "https://github.com/Lewewe/HyperMusicCover-Enhanced",
+        tr("hmcEnhancedLicense", "AGPL-3.0-only"),
+    ),
+    OpenProject(
+        tr("htiName", "HyperTransitIsland"),
+        tr("htiVersion", "0.2.0（内置）"),
+        tr("htiAttribution", "高德地图导航超级岛、步行/骑行导航退出与背屏卡片，以“导航岛设置”内置提供。"),
+        "https://github.com/Amadeusssssss/HyperTransitIsland",
+        tr("htiLicense", "AGPL-3.0-only"),
+    ),
+    OpenProject(
         tr("HyperCeiler", "HyperCeiler"),
         tr("hyperCeilerVersions", "多个版本"),
         tr("hyperCeilerAttribution", "省电与电池、视频工具箱温控去除相关代码"),
@@ -17177,10 +17658,8 @@ internal fun AppPage(
     val scroll = MiuixScrollBehavior()
     val backdrop = rememberLayerBackdrop()
     val surface = MiuixTheme.colorScheme.surface
-    val progressiveBackdrop = rememberMiuixLayerBackdrop {
-        drawRect(surface)
-        drawContent()
-    }
+    // miuix 0.9.5-rc06: backgroundColor is painted before the auto-recorded content.
+    val progressiveBackdrop = rememberMiuixLayerBackdrop(backgroundColor = surface)
     val collapsedFraction = scroll.state.collapsedFraction.coerceIn(0f, 1f)
     val topBarMaterialProgress by animateFloatAsState(
         targetValue = collapsedFraction,
@@ -18382,6 +18861,104 @@ internal fun detectAppearanceMime(context: android.content.Context, uri: Uri): S
         name.endsWith(".xml") -> "application/xml"
         reported.isNotBlank() -> reported
         else -> "application/octet-stream"
+    }
+}
+
+/**
+ * Chooses which music runtime owns the lock-screen / control-centre media surfaces.
+ *
+ * - LEGACY (default): the original HyperChanger music engine, unchanged behaviour.
+ * - ENHANCED: the merged HyperMusicCover-Enhanced engine (tablet adaptation, MiSans520
+ *   immersive lyrics and its own cover/island features). The legacy entry points and the
+ *   runtime bridge are gated by [com.os4.musiccover.EngineGate] so the two never hook the
+ *   same surfaces at once. The choice is stored in the host remote-preferences group and
+ *   only takes effect after the user restarts SystemUI manually.
+ */
+@Composable
+private fun MusicEnginePreference() {
+    val context = LocalContext.current
+    val service by HookApplication.service.collectAsStateWithLifecycle()
+    val enginePrefs = remember(context) {
+        context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, android.content.Context.MODE_PRIVATE)
+    }
+    var enhanced by remember {
+        mutableStateOf(
+            enginePrefs.getString(
+                com.os4.musiccover.EngineGate.KEY,
+                com.os4.musiccover.EngineGate.LEGACY,
+            ) == com.os4.musiccover.EngineGate.ENHANCED,
+        )
+    }
+
+    LaunchedEffect(service) {
+        service?.let { svc ->
+            runCatching {
+                val remote = svc.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
+                remote.getString(com.os4.musiccover.EngineGate.KEY, null)?.let { value ->
+                    enhanced = value == com.os4.musiccover.EngineGate.ENHANCED
+                    enginePrefs.edit().putString(com.os4.musiccover.EngineGate.KEY, value).apply()
+                }
+            }
+        }
+    }
+
+    fun persist(value: Boolean) {
+        val mode = if (value) {
+            com.os4.musiccover.EngineGate.ENHANCED
+        } else {
+            com.os4.musiccover.EngineGate.LEGACY
+        }
+        enhanced = value
+        enginePrefs.edit().putString(com.os4.musiccover.EngineGate.KEY, mode).apply()
+        service?.let { svc ->
+            runCatching {
+                svc.getRemotePreferences(REMOTE_PREFERENCE_GROUP).edit()
+                    .putString(com.os4.musiccover.EngineGate.KEY, mode).apply()
+            }
+        }
+    }
+
+    Group(tr("musicEngine", "音乐引擎")) {
+        SwitchPreference(
+            title = tr("hmcEngineEnhanced", "增强音乐引擎"),
+            summary = tr(
+                "hmcEngineEnhancedSummary",
+                "开启后由内置增强引擎接管锁屏与控制中心音乐、平板适配及小米沉浸歌词，无需另装模块；关闭使用经典引擎。切换后需手动重启“系统界面”生效；若增强模式异常，回到此处切回经典引擎即可。",
+            ),
+            checked = enhanced,
+            onCheckedChange = { persist(it) },
+        )
+        SharedViewArrowPreference(
+            title = tr("hmcEngineOpenSettings", "音乐锁屏增强设置"),
+            summary = if (enhanced) {
+                tr("hmcEngineOpenSettingsSummary", "配置平板布局、沉浸歌词字体与封面样式；修改后重启系统界面生效")
+            } else {
+                tr("hmcEngineOpenSettingsSummaryOff", "当前为经典引擎；可先在此配置，开启上方增强引擎并重启系统界面后生效")
+            },
+            onClick = { openBundledSettings(context, "com.os4.musiccover.MainActivity", "音乐锁屏增强设置") },
+        )
+    }
+}
+
+private fun openBundledSettings(context: android.content.Context, component: String, label: String) {
+    runCatching {
+        com.os4.musiccover.HostEmbed.embedded = true
+        val intent = android.content.Intent()
+            .setClassName(context.packageName, component)
+            .putExtra(com.os4.musiccover.HostEmbed.EXTRA_EMBEDDED, true)
+            // Keep the bundled screen in HyperChanger's task; NEW_TASK made it look like a
+            // separately installed app in the recent-apps list.
+            .addFlags(
+                android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            )
+        context.startActivity(intent)
+    }.onFailure { error ->
+        android.widget.Toast.makeText(
+            context,
+            "无法打开$label：${error.message}",
+            android.widget.Toast.LENGTH_LONG,
+        ).show()
     }
 }
 

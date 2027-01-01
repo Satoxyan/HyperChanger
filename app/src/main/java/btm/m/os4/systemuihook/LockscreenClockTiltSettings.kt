@@ -136,6 +136,8 @@ internal object LockscreenClockExtraFlags {
     const val EXTRA_FLAG_AVOIDANCE = 1 shl 8       // 0x00000100
     const val EXTRA_FLAG_TILT_3D = 1 shl 9         // 0x00000200
     const val EXTRA_FLAG_TILT_CUSTOM = 1 shl 10    // 0x00000400
+    const val EXTRA_FLAG_COMPONENT_ROW_FOLLOW_TILT = 1 shl 28 // 0x10000000
+    const val EXTRA_FLAG_FULL_AOD_KEEP_TILT = 1 shl 29         // 0x20000000
 
     private const val YAW_SHIFT = 11
     private const val YAW_MASK = 0x3F
@@ -161,6 +163,20 @@ internal object LockscreenClockExtraFlags {
 
     fun hasCustomTiltParams(extraFlag: Int): Boolean =
         (extraFlag and EXTRA_FLAG_TILT_CUSTOM) != 0
+
+    fun isComponentRowFollowTilt(extraFlag: Int): Boolean =
+        (extraFlag and EXTRA_FLAG_COMPONENT_ROW_FOLLOW_TILT) != 0
+
+    fun withComponentRowFollowTilt(extraFlag: Int, enabled: Boolean): Int =
+        if (enabled) extraFlag or EXTRA_FLAG_COMPONENT_ROW_FOLLOW_TILT
+        else extraFlag and EXTRA_FLAG_COMPONENT_ROW_FOLLOW_TILT.inv()
+
+    fun isFullAodKeepTilt(extraFlag: Int): Boolean =
+        (extraFlag and EXTRA_FLAG_FULL_AOD_KEEP_TILT) != 0
+
+    fun withFullAodKeepTilt(extraFlag: Int, enabled: Boolean): Int =
+        if (enabled) extraFlag or EXTRA_FLAG_FULL_AOD_KEEP_TILT
+        else extraFlag and EXTRA_FLAG_FULL_AOD_KEEP_TILT.inv()
 
     fun readTiltParams(extraFlag: Int): ClockTilt3dParams {
         if (!hasCustomTiltParams(extraFlag)) return ClockTilt3dParams()

@@ -431,15 +431,40 @@ class HyperSystemUiModule : XposedModule() {
         return runCatching { Class.forName(name, false, loader) }.getOrNull()
     }
 
+    private val deoptimizedMembers = Collections.synchronizedSet(HashSet<java.lang.reflect.Executable>())
+
+    private fun shouldDeoptimizeMember(member: java.lang.reflect.Executable): Boolean {
+        val declClass = member.declaringClass
+        val name = declClass.name
+        // Never deoptimize bootclasspath framework classes (e.g. TextView.setText,
+        // ImageView.setColorFilter, View.setMiGlass, Resources.getDimension*): even final
+        // or private methods on core Android classes are called across the entire SystemUI
+        // process, and deoptimizing them forces ART to drop AOT code into slow nterp.
+        if (name.startsWith("android.") || name.startsWith("java.") ||
+            name.startsWith("javax.") || name.startsWith("dalvik.") ||
+            name.startsWith("com.android.internal.")
+        ) {
+            return false
+        }
+        if (member !is Method) return true
+        val mods = member.modifiers
+        if (java.lang.reflect.Modifier.isPrivate(mods) || java.lang.reflect.Modifier.isFinal(mods) || java.lang.reflect.Modifier.isStatic(mods)) return true
+        if (java.lang.reflect.Modifier.isFinal(declClass.modifiers)) return true
+        return true
+    }
+
     /**
-     * Hooks [member] after asking ART to drop any inlined copy of it.
+     * Hooks [member] after asking ART to drop any inlined copy of it when applicable.
      *
-     * Private methods that the compiler inlined never reach the hook, which is what happened to
-     * getMaxMiuiFreeFormStackCount. HyperCeiler does the same through Deoptimizers.deoptimize.
+     * Private/final/static/app methods that the compiler may have inlined never reach the hook
+     * unless deoptimized, whereas virtual framework methods do not require global deoptimization.
      */
-    internal fun hookDeoptimized(member: java.lang.reflect.Executable) = runCatching {
-        deoptimize(member)
-    }.let { hook(member) }
+    internal fun hookDeoptimized(member: java.lang.reflect.Executable) = run {
+        if (shouldDeoptimizeMember(member) && deoptimizedMembers.add(member)) {
+            runCatching { deoptimize(member) }
+        }
+        hook(member)
+    }
 
     // Reference: REAREye RearScreenActivityWhitelistModule / ExternalDisplayLaunchUnlockModule.
     // This new feature is dispatched only by package `system`, independently of the existing
@@ -501,13 +526,6 @@ class HyperSystemUiModule : XposedModule() {
             PredictiveBackToHomeHook.install(this, loader, prefs)
         }.onFailure { error ->
             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install predictive back-to-home hook", error)
-        }
-
-        // ---- Pinned desktop shortcut custom icons ----
-        runCatching {
-            HomeShortcutIconHook.install(this, loader, prefs)
-        }.onFailure { error ->
-            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install shortcut icon hook", error)
         }
 
         // ---- OS 4.100 Screen Recorder Island meta-data ----
@@ -1121,6 +1139,18 @@ class HyperSystemUiModule : XposedModule() {
                 applyMiniPlayerMaterial(view, miniPlayerAppearance(getRemotePreferences(REMOTE_PREFERENCE_GROUP)), loader)
             }
         }.onFailure { HookModuleLogger.log(this, android.util.Log.ERROR, "HyperMusicCover", "Runtime installation failed in ${param.packageName}", it) }
+        if (param.packageName == "com.xiaomi.smarthome") {
+            runCatching {
+                MiHomeWidgetGlassHooks.install(
+                    this,
+                    param.defaultClassLoader,
+                    getRemotePreferences(REMOTE_PREFERENCE_GROUP),
+                )
+            }.onFailure {
+                btm.m.os4.systemuihook.HookModuleLogger.log(this, android.util.Log.ERROR, TAG, "Could not install MiHome widget glass hooks", it)
+            }
+            return
+        }
         if (param.packageName == "com.xiaomi.trustservice") {
             val preferences = getRemotePreferences(REMOTE_PREFERENCE_GROUP)
             if (preferences.isEnvironmentDetectionEnabled() && preferences.getBoolean(KEY_TRUSTSERVICE_DIAGNOSTICS, false)) {
@@ -1137,12 +1167,17 @@ class HyperSystemUiModule : XposedModule() {
             if (batteryProcess == "com.miui.securitycenter") {
                 othersHooks.installPowerBatteryInfoHooks(param, preferences)
             }
-            if (runCatching { android.app.Application.getProcessName() == "com.miui.securitycenter:ui" }.getOrDefault(false)) {
-                othersHooks.installSidebarHooks(param, preferences)
+            val securityCenterProcess = runCatching { android.app.Application.getProcessName() }.getOrNull()
+            if (securityCenterProcess == "com.miui.securitycenter:ui") {
                 othersHooks.installSidebarAppearanceHooks(param.defaultClassLoader, preferences)
                 othersHooks.installSidebarIconCountHooks(param.defaultClassLoader, preferences)
                 othersHooks.installVideoToolboxHooks(param, preferences)
             }
+            // The toolbox/sidebar glass hooks are attempted in every SecurityCenter process.
+            // Phones host the sidebar in :ui, but tablets / large-screen firmware may host it in
+            // the main process or another child. SidebarHooks self-gates on the switch and the
+            // installed flag, and every reflection call is protective/runCatching guarded.
+            othersHooks.installSidebarHooks(param, preferences)
             if (preferences.isEnvironmentDetectionEnabled() && preferences.getBoolean(KEY_SECURITYCENTER_ROOTED_DIAGNOSTICS, false)) {
                 SecurityCenterRootDiagnostics.inspectRootedCheck(this, param)
             }
@@ -1326,6 +1361,11 @@ class HyperSystemUiModule : XposedModule() {
                 .onFailure { error -> btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install MiShare AirDrop hooks", error) }
             return
         }
+        if (param.packageName == INTENT_RESOLVER_PACKAGE) {
+            runCatching { othersHooks.installIntentResolverAirDropHook(param) }
+                .onFailure { error -> btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not install IntentResolver AirDrop hook", error) }
+            return
+        }
         if (param.packageName == GMS_PACKAGE) {
             runCatching { othersHooks.installGoogleFeatureUnlockHooks(param) }
                 .onFailure { error -> HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install GMS feature unlock hooks", error) }
@@ -1382,6 +1422,8 @@ class HyperSystemUiModule : XposedModule() {
                     statusBarHooks.installImportedIconHooks(preferences)
                     if (param.packageName == SYSTEM_UI) {
                         statusBarHooks.installAdjustmentHooks(param.defaultClassLoader, preferences)
+                        systemUiHooks.installMultiSmallIslandClockHook(param.defaultClassLoader, preferences)
+                        systemUiHooks.installLandscapeIslandShiftClockHook(param.defaultClassLoader, preferences)
                     }
                     islandSmoothingHook.install(param.defaultClassLoader, preferences)
                     if (param.packageName == SYSTEM_UI) {
@@ -1645,6 +1687,11 @@ class HyperSystemUiModule : XposedModule() {
                         othersHooks.installPersonalAssistantWallpaperHooks(param.defaultClassLoader, preferences)
                         othersHooks.installWidgetCapabilityHooks(param.defaultClassLoader, preferences)
                         othersHooks.installWidgetGlassHooks(param.defaultClassLoader, preferences)
+                        runCatching {
+                            MiHomeWidgetGlassHooks.installPersonalAssistant(this, preferences)
+                        }.onFailure {
+                            HookModuleLogger.log(this, android.util.Log.ERROR, TAG, "Could not install PA MiHome glass hooks", it)
+                        }
                     }
                     // The app-card store and its catalog filters are process-local data
                     // preparation, not an optional visual tweak. Install them even when an
@@ -1655,6 +1702,7 @@ class HyperSystemUiModule : XposedModule() {
                     }
                 }
                 THEME_MANAGER -> {
+                    ThemeManagerIconRefreshHook.install(this, ::hookDeoptimized, param.defaultClassLoader)
                     lockscreenHooks.installInteractiveEditor(param.defaultClassLoader, preferences)
                     customDepthWallpaperHooks.installThemeManager(param.defaultClassLoader, preferences)
                     customDepthWallpaperHooks.installVideoValidationBypass(param.defaultClassLoader)
@@ -1704,6 +1752,8 @@ class HyperSystemUiModule : XposedModule() {
         preferences: SharedPreferences,
     ) {
         if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
+        // Enhanced HMCE owns the lock-screen media presentation and the legacy PROBE bridge.
+        if (com.os4.musiccover.EngineGate.isEnhanced(preferences)) return
         if (hyperMusicCoverGestureBridgeInstalled) return
         hyperMusicCoverGestureBridgeInstalled = true
 
@@ -1930,15 +1980,15 @@ class HyperSystemUiModule : XposedModule() {
         val handler = Handler(Looper.getMainLooper())
         listOf(500L, 1500L, 3000L, 6000L, 10000L, 16000L).forEach { delay ->
             handler.postDelayed({
-                controlCenterHooks.installHeaderHooks(classLoader, preferences)
-                islandSmoothingHook.install(classLoader, preferences)
                 val complete = controlCenterEditButtonHookInstalled &&
                     controlCenterTopButtonsHookInstalled &&
                     controlCenterMainPanelHookInstalled
-                if (!complete) {
-                    btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "Retrying control-center hooks after ${delay}ms")
-                    installControlCenterEditButtonHook(classLoader, preferences)
-                }
+                if (complete) return@postDelayed
+                val targetLoader = boundSystemUiPluginClassLoader ?: classLoader
+                controlCenterHooks.installHeaderHooks(targetLoader, preferences)
+                islandSmoothingHook.install(targetLoader, preferences)
+                btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "Retrying control-center hooks after ${delay}ms")
+                installControlCenterEditButtonHook(targetLoader, preferences)
             }, delay)
         }
     }
@@ -3305,67 +3355,24 @@ class HyperSystemUiModule : XposedModule() {
         }
     }
 
-    /**
-     * Every ClassLoader.loadClass guard rides one public interception.
-     *
-     * Hooking the protected loadClass(String, boolean) as well re-entered this chain for
-     * every parent-delegation lookup. The SCREEN_OFF/AOD ANR dumps caught one class lookup
-     * nested five bridges deep while constructing InvocationTargetException, so only the
-     * public entry point is intercepted and all guards iterate here.
-     */
-    private fun addClassLoadGuard(guard: (Class<*>) -> Unit) {
-        val install = synchronized(classLoadGuardLock) {
-            classLoadGuards += guard
-            if (classLoadDispatchInstalled) {
-                false
-            } else {
-                classLoadDispatchInstalled = true
-                true
-            }
-        }
-        if (!install) return
-        runCatching {
-            val method = ClassLoader::class.java.getMethod("loadClass", String::class.java)
-            hook(method)
-                .setExceptionMode(ExceptionMode.PROTECTIVE)
-                .setId("hyperchanger:class-load")
-                .intercept { chain ->
-                    val loadedClass = chain.proceed() as? Class<*> ?: return@intercept null
-                    val guards = classLoadGuards
-                    for (index in guards.indices) {
-                        // A failing observer must not fail the class load it rode in on.
-                        runCatching { guards[index](loadedClass) }.onFailure { error ->
-                            btm.m.os4.systemuihook.HookModuleLogger.log(
-                                this,
-                                Log.DEBUG,
-                                TAG,
-                                "Class-load guard $index failed for ${loadedClass.name}",
-                                error,
-                            )
-                        }
-                    }
-                    loadedClass
-                }
-        }.onFailure { error ->
-            synchronized(classLoadGuardLock) { classLoadDispatchInstalled = false }
-            btm.m.os4.systemuihook.HookModuleLogger.log(
-                this,
-                Log.ERROR,
-                TAG,
-                "Could not install the ClassLoader.loadClass guard chain",
-                error,
-            )
-        }
-    }
+    @Volatile private var softGlassThemeClassLoadGuardEnabled = false
+    @Volatile private var cornerRadiusDiscoveryEnabled = false
+    @Volatile private var boundSystemUiPluginClassLoader: ClassLoader? = null
+    private val boundSystemUiPluginClassLoaders = Collections.synchronizedSet(
+        Collections.newSetFromMap(WeakHashMap<ClassLoader, Boolean>()),
+    )
+    private val boundAodPluginClassLoaders = Collections.synchronizedSet(
+        Collections.newSetFromMap(WeakHashMap<ClassLoader, Boolean>()),
+    )
+    private var expandedIslandGradientListenerInstalled = false
+    private var expandedIslandGradientPrefsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
     private fun installSoftGlassThemeClassLoadGuard(preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.GLASS)) return
-        addClassLoadGuard { loadedClass ->
-            if (loadedClass.name == MIUI_THEME_UTILS_CLASS) {
-                installSoftGlassThemePluginClass(loadedClass, preferences)
-            }
-        }
-        btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Installed plugin ThemeUtils class-load guard")
+        // Dispatched through the single unified BaseDexClassLoader.findClass discovery hook
+        // to avoid stacking multiple ClassLoader.loadClass interceptors (which caused ANRs).
+        softGlassThemeClassLoadGuardEnabled = true
+        btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Enabled plugin ThemeUtils class-load guard on unified discovery")
     }
 
     private fun installSoftGlassThemePluginClass(
@@ -3502,6 +3509,70 @@ class HyperSystemUiModule : XposedModule() {
         }
     }
 
+    @Volatile private var visibilityHideEditButton = false
+    @Volatile private var visibilityMobileSignalHideMode = 0
+    @Volatile private var visibilityHideMiniWindowBar = false
+    @Volatile private var visibilityMobileNetworkTypeMode = 0
+    @Volatile private var visibilityHideWifiStandard = false
+    @Volatile private var visibilityHideNetworkActivity = false
+    @Volatile private var visibilityHideClockText = false
+    @Volatile private var visibilityAnyRuleActive = false
+    private var visibilityPrefsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+    private val visibilityTargetIdTables = WeakHashMap<Resources, android.util.SparseArray<String>>()
+    @Volatile private var lastVisibilityTargetResources: Resources? = null
+    @Volatile private var lastVisibilityTargetTable: android.util.SparseArray<String>? = null
+
+    private fun refreshVisibilityHookPrefs(
+        preferences: SharedPreferences,
+        statusAllowed: Boolean,
+        controlAllowed: Boolean,
+        notificationsAllowed: Boolean,
+    ) {
+        val hideEdit = controlAllowed && preferences.getBoolean(KEY_HIDE_CONTROL_CENTER_EDIT_BUTTON, false)
+        val signalMode = if (statusAllowed) preferences.getInt(KEY_MOBILE_SIGNAL_HIDE_MODE, 0).coerceIn(0, 2) else 0
+        val hideMini = notificationsAllowed && preferences.getBoolean(KEY_HIDE_NOTIFICATION_MINI_WINDOW_BAR, false)
+        val netTypeMode = if (statusAllowed) preferences.getInt(KEY_MOBILE_NETWORK_TYPE_MODE, 0).coerceIn(0, 2) else 0
+        val hideWifi = statusAllowed && preferences.getBoolean(KEY_HIDE_STATUS_BAR_WIFI_STANDARD, false)
+        val hideActivity = statusAllowed && preferences.getBoolean(KEY_HIDE_STATUS_BAR_NETWORK_ACTIVITY, false)
+        val hideClock = statusAllowed && preferences.getBoolean(KEY_HIDE_STATUS_BAR_CLOCK_TEXT, false)
+        visibilityHideEditButton = hideEdit
+        visibilityMobileSignalHideMode = signalMode
+        visibilityHideMiniWindowBar = hideMini
+        visibilityMobileNetworkTypeMode = netTypeMode
+        visibilityHideWifiStandard = hideWifi
+        visibilityHideNetworkActivity = hideActivity
+        visibilityHideClockText = hideClock
+        visibilityAnyRuleActive = hideEdit || signalMode != 0 || hideMini ||
+            netTypeMode != 0 || hideWifi || hideActivity || hideClock
+    }
+
+    private fun resolveVisibilityTargetName(view: View?): String? {
+        if (view == null) return null
+        val id = view.id
+        if (id == View.NO_ID || id == 0) return null
+        val resources = view.resources ?: return null
+        val table = if (resources === lastVisibilityTargetResources) {
+            lastVisibilityTargetTable
+        } else {
+            null
+        } ?: synchronized(visibilityTargetIdTables) {
+            visibilityTargetIdTables.getOrPut(resources) {
+                android.util.SparseArray<String>(VISIBILITY_TARGET_VIEW_NAMES.size).apply {
+                    for (entryName in VISIBILITY_TARGET_VIEW_NAMES) {
+                        val sysId = runCatching { resources.getIdentifier(entryName, "id", SYSTEM_UI) }.getOrDefault(0)
+                        if (sysId != 0) put(sysId, entryName)
+                        val pluginId = runCatching { resources.getIdentifier(entryName, "id", SYSTEM_UI_PLUGIN) }.getOrDefault(0)
+                        if (pluginId != 0 && pluginId != sysId) put(pluginId, entryName)
+                    }
+                }
+            }.also {
+                lastVisibilityTargetResources = resources
+                lastVisibilityTargetTable = it
+            }
+        }
+        return table.get(id)
+    }
+
     private fun installStatusBarVisibilityHook(
         classLoader: ClassLoader,
         preferences: SharedPreferences,
@@ -3510,18 +3581,40 @@ class HyperSystemUiModule : XposedModule() {
         val controlAllowed = ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)
         val notificationsAllowed = ModuleSafetyRuntime.allows(SafetySection.NOTIFICATIONS)
         if (!statusAllowed && !controlAllowed && !notificationsAllowed) return
+        refreshVisibilityHookPrefs(preferences, statusAllowed, controlAllowed, notificationsAllowed)
+        if (visibilityPrefsListener == null) {
+            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                if (key == null || key == KEY_HIDE_CONTROL_CENTER_EDIT_BUTTON ||
+                    key == KEY_MOBILE_SIGNAL_HIDE_MODE ||
+                    key == KEY_HIDE_NOTIFICATION_MINI_WINDOW_BAR ||
+                    key == KEY_MOBILE_NETWORK_TYPE_MODE ||
+                    key == KEY_HIDE_STATUS_BAR_WIFI_STANDARD ||
+                    key == KEY_HIDE_STATUS_BAR_NETWORK_ACTIVITY ||
+                    key == KEY_HIDE_STATUS_BAR_CLOCK_TEXT
+                ) {
+                    refreshVisibilityHookPrefs(preferences, statusAllowed, controlAllowed, notificationsAllowed)
+                }
+            }
+            preferences.registerOnSharedPreferenceChangeListener(listener)
+            visibilityPrefsListener = listener
+        }
         runCatching {
             hook(View::class.java.getMethod("setVisibility", Int::class.javaPrimitiveType))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("status-bar:visibility")
                 .intercept { chain ->
-                    val view = chain.thisObject as? View
+                    if (!visibilityAnyRuleActive && !statusBarHooks.hasStackedMobilePresentations) {
+                        return@intercept chain.proceed()
+                    }
+                    val view = chain.thisObject as? View ?: return@intercept chain.proceed()
                     val requestedVisibility = chain.getArg(0) as? Int
-                    val resourceName = cachedResourceEntryName(view)
-                    if (controlAllowed && preferences.getBoolean(KEY_HIDE_CONTROL_CENTER_EDIT_BUTTON, false) &&
+                    if (requestedVisibility == View.GONE) {
+                        return@intercept chain.proceed()
+                    }
+                    val resourceName = resolveVisibilityTargetName(view)
+                    if (visibilityHideEditButton &&
                         resourceName == "qs_customize_button" &&
-                        !ControlCenterTopButtonsPlacement.isBottomButtonsRow(view) &&
-                        requestedVisibility != View.GONE
+                        !ControlCenterTopButtonsPlacement.isBottomButtonsRow(view)
                     ) {
                         logControlCenterEditButtonHidden(view, "visibility")
                         return@intercept chain.proceedWith(
@@ -3537,22 +3630,22 @@ class HyperSystemUiModule : XposedModule() {
                         "mobile_signal", "mobile_signal_container" ->
                             statusAllowed && statusBarHooks.shouldHideSystemMobileSignal(
                                 view,
-                                preferences.getInt(KEY_MOBILE_SIGNAL_HIDE_MODE, 0),
+                                visibilityMobileSignalHideMode,
                             )
                         "mini_window_bar" ->
-                            notificationsAllowed && preferences.getBoolean(KEY_HIDE_NOTIFICATION_MINI_WINDOW_BAR, false)
+                            visibilityHideMiniWindowBar
                         "mobile_type", "mobile_special_5G" ->
-                            statusAllowed && preferences.getInt(KEY_MOBILE_NETWORK_TYPE_MODE, 0).coerceIn(0, 2) != 0
+                            visibilityMobileNetworkTypeMode != 0
                         "mobile_type_single" -> {
-                            val mode = if (statusAllowed) preferences.getInt(KEY_MOBILE_NETWORK_TYPE_MODE, 0).coerceIn(0, 2) else 0
-                            statusAllowed && mode != 0 && !(mode == 1 && statusBarHooks.isIndependentMobileTypeView(view))
+                            val mode = visibilityMobileNetworkTypeMode
+                            mode != 0 && !(mode == 1 && statusBarHooks.isIndependentMobileTypeView(view))
                         }
                         "wifi_standard" ->
-                            statusAllowed && preferences.getBoolean(KEY_HIDE_STATUS_BAR_WIFI_STANDARD, false)
+                            visibilityHideWifiStandard
                         "wifi_activity", "mobile_left_mobile_inout" ->
-                            statusAllowed && preferences.getBoolean(KEY_HIDE_STATUS_BAR_NETWORK_ACTIVITY, false)
+                            visibilityHideNetworkActivity
                         "battery_text_digit_view" ->
-                            statusAllowed && preferences.getBoolean(KEY_HIDE_STATUS_BAR_CLOCK_TEXT, false)
+                            visibilityHideClockText
                         else -> false
                     }
                     if (forcedHidden) {
@@ -3570,11 +3663,12 @@ class HyperSystemUiModule : XposedModule() {
                 .setId("control-center:hide-edit-button-attach")
                 .intercept { chain ->
                     val result = chain.proceed()
+                    if (!visibilityHideEditButton) return@intercept result
                     val view = chain.thisObject as? View
-                    if (preferences.getBoolean(KEY_HIDE_CONTROL_CENTER_EDIT_BUTTON, false) &&
-                        view != null &&
-                        isControlCenterEditButtonView(view) &&
-                        view.visibility != View.GONE
+                    if (view != null &&
+                        view.visibility != View.GONE &&
+                        resolveVisibilityTargetName(view) == "qs_customize_button" &&
+                        !ControlCenterTopButtonsPlacement.isBottomButtonsRow(view)
                     ) {
                         logControlCenterEditButtonHidden(view, "attach")
                         view.visibility = View.GONE
@@ -3737,6 +3831,8 @@ class HyperSystemUiModule : XposedModule() {
         installMediaSourceIconHooks(classLoader, preferences)
         systemUiHooks.installDynamicIslandMiniBarHook(classLoader, preferences)
         systemUiHooks.installDynamicIslandAppearanceHooks(classLoader, preferences)
+        systemUiHooks.installMultiSmallIslandHooks(classLoader, preferences)
+        systemUiHooks.installLandscapeIslandShiftHooks(classLoader, preferences)
         os4100ScreenRecorderIslandHook.installPluginHooks(classLoader, preferences)
         if (!focusIslandWhitelistPluginHooksInstalled) {
             focusIslandWhitelistPluginHooksInstalled =
@@ -3748,6 +3844,61 @@ class HyperSystemUiModule : XposedModule() {
 
 
 
+
+    private data class MediaCardHolderSpec(
+        val sourceIconKey: String,
+        val verticalOffsetKey: String,
+        val isMediaIsland: Boolean,
+    )
+
+    private val mediaCardTrackedHolders = WeakHashMap<Any, MediaCardHolderSpec>()
+    private val mediaIslandPlayerToHolder = WeakHashMap<View, Any>()
+    private val mediaIslandBgViews = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
+    private val mediaIslandSuppressedBgViews = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
+    private val mediaCardHiddenAppIcons = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
+    private val mediaCardOriginalAlbumOutlines = WeakHashMap<View, Pair<ViewOutlineProvider?, Boolean>>()
+    private var mediaCardPrefListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+
+    private fun readHolderView(holder: Any, fieldName: String): View? = runCatching {
+        holder.javaClass.getDeclaredField(fieldName).apply { isAccessible = true }.get(holder) as? View
+    }.getOrNull()
+
+    private fun registerAndApplyMediaHolder(
+        holder: Any?,
+        sourceIconKey: String,
+        verticalOffsetKey: String,
+        isMediaIsland: Boolean,
+        preferences: SharedPreferences,
+    ) {
+        if (holder == null) return
+        val spec = MediaCardHolderSpec(sourceIconKey, verticalOffsetKey, isMediaIsland)
+        synchronized(mediaCardTrackedHolders) {
+            mediaCardTrackedHolders[holder] = spec
+        }
+        if (isMediaIsland) {
+            readHolderView(holder, "player")?.let { player ->
+                synchronized(mediaIslandPlayerToHolder) { mediaIslandPlayerToHolder[player] = holder }
+            }
+            readHolderView(holder, "mediaBgView")?.let { bg ->
+                mediaIslandBgViews.add(bg)
+            }
+        }
+        applyMediaCardAdjustments(holder, sourceIconKey, verticalOffsetKey, isMediaIsland, preferences)
+    }
+
+    private fun applyMediaIslandBgGlowState(bgView: View?, disableGlow: Boolean) {
+        if (bgView == null) return
+        mediaIslandBgViews.add(bgView)
+        if (disableGlow) {
+            mediaIslandSuppressedBgViews.add(bgView)
+            runCatching { bgView.javaClass.getMethod("pause").invoke(bgView) }
+            if (bgView.visibility != View.GONE) bgView.visibility = View.GONE
+            if (bgView.alpha != 0f) bgView.alpha = 0f
+        } else if (mediaIslandSuppressedBgViews.remove(bgView)) {
+            bgView.visibility = View.VISIBLE
+            bgView.alpha = 1f
+        }
+    }
 
     private fun installMediaSourceIconHooks(classLoader: ClassLoader, preferences: SharedPreferences) {
         listOf(
@@ -3762,10 +3913,31 @@ class HyperSystemUiModule : XposedModule() {
                 KEY_MEDIA_ISLAND_INFO_VERTICAL_OFFSET,
             ),
         ).forEach { (className, sourceIconKey, verticalOffsetKey) ->
-            val section = if (sourceIconKey == KEY_HIDE_MEDIA_ISLAND_SOURCE_ICON) SafetySection.ISLAND else SafetySection.NOTIFICATIONS
+            val isMediaIsland = sourceIconKey == KEY_HIDE_MEDIA_ISLAND_SOURCE_ICON
+            val section = if (isMediaIsland) SafetySection.ISLAND else SafetySection.NOTIFICATIONS
             if (!ModuleSafetyRuntime.allows(section)) return@forEach
             runCatching {
                 val targetClass = classLoader.loadClass(className)
+                val holderField = runCatching {
+                    targetClass.getDeclaredField("holder").apply { isAccessible = true }
+                }.getOrNull()
+                val dummyHolderField = if (isMediaIsland) {
+                    runCatching {
+                        targetClass.getDeclaredField("dummyHolder").apply { isAccessible = true }
+                    }.getOrNull()
+                } else {
+                    null
+                }
+                fun applyBinderHolders(binder: Any?) {
+                    if (binder == null) return
+                    runCatching { holderField?.get(binder) }.getOrNull()?.let {
+                        registerAndApplyMediaHolder(it, sourceIconKey, verticalOffsetKey, isMediaIsland, preferences)
+                    }
+                    runCatching { dummyHolderField?.get(binder) }.getOrNull()?.let {
+                        registerAndApplyMediaHolder(it, sourceIconKey, verticalOffsetKey, isMediaIsland, preferences)
+                    }
+                }
+
                 val methods = targetClass.declaredMethods.filter {
                     it.name == "bindMediaData" && it.parameterTypes.size == 1
                 }
@@ -3776,51 +3948,297 @@ class HyperSystemUiModule : XposedModule() {
                         .setId("media-card-adjustments:$sourceIconKey:$index")
                         .intercept { chain ->
                             val result = chain.proceed()
-                            val holder = runCatching {
-                                targetClass.getDeclaredField("holder").apply { isAccessible = true }.get(chain.thisObject)
-                            }.getOrNull()
-                            applyMediaCardAdjustments(holder, sourceIconKey, verticalOffsetKey, preferences)
+                            applyBinderHolders(chain.thisObject)
                             result
                         }
+                }
+
+                if (isMediaIsland) {
+                    targetClass.declaredMethods.filter {
+                        it.name == "attach" && it.parameterTypes.size == 2
+                    }.forEachIndexed { index, method ->
+                        method.isAccessible = true
+                        hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
+                            .setId("media-island-attach:$index")
+                            .intercept { chain ->
+                                val result = chain.proceed()
+                                registerAndApplyMediaHolder(chain.getArg(0), sourceIconKey, verticalOffsetKey, true, preferences)
+                                registerAndApplyMediaHolder(chain.getArg(1), sourceIconKey, verticalOffsetKey, true, preferences)
+                                result
+                            }
+                    }
+                    targetClass.declaredMethods.filter {
+                        it.name == "setInfoText" && it.parameterTypes.size == 1
+                    }.forEachIndexed { index, method ->
+                        method.isAccessible = true
+                        hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
+                            .setId("media-island-set-info:$index")
+                            .intercept { chain ->
+                                val result = chain.proceed()
+                                registerAndApplyMediaHolder(chain.getArg(0), sourceIconKey, verticalOffsetKey, true, preferences)
+                                result
+                            }
+                    }
+                    targetClass.declaredMethods.filter {
+                        it.name == "setMusicBgShader" && it.parameterTypes.size == 2
+                    }.forEachIndexed { index, method ->
+                        method.isAccessible = true
+                        hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
+                            .setId("media-island-bg-shader:$index")
+                            .intercept { chain ->
+                                val result = chain.proceed()
+                                val disableGlow = preferences.getBoolean(KEY_DISABLE_MEDIA_ISLAND_BOTTOM_GLOW, false)
+                                runCatching { holderField?.get(chain.thisObject) }.getOrNull()?.let { holder ->
+                                    applyMediaIslandBgGlowState(readHolderView(holder, "mediaBgView"), disableGlow)
+                                }
+                                runCatching { dummyHolderField?.get(chain.thisObject) }.getOrNull()?.let { holder ->
+                                    applyMediaIslandBgGlowState(readHolderView(holder, "mediaBgView"), disableGlow)
+                                }
+                                result
+                            }
+                    }
                 }
                 btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Installed media source icon hook for $className")
             }.onFailure { error -> btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not install media source icon hook for $className", error) }
         }
+
+        if (ModuleSafetyRuntime.allows(SafetySection.ISLAND)) {
+            // PlayerIslandConstraintLayout.onAttachedToWindow() runs normalLayoutIsland.applyTo(this),
+            // which resets appIcon visibility, title/artist translationY, and mediaBgView visibility
+            // every time the media island expands. Re-apply adjustments right after attach/visibility.
+            runCatching {
+                val playerClass = classLoader.loadClass(
+                    "com.android.systemui.statusbar.notification.mediaisland.PlayerIslandConstraintLayout",
+                )
+                playerClass.declaredMethods.filter {
+                    it.name == "onAttachedToWindow" && it.parameterTypes.isEmpty()
+                }.forEachIndexed { index, method ->
+                    method.isAccessible = true
+                    hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("media-island-player-attach:$index")
+                        .intercept { chain ->
+                            val result = chain.proceed()
+                            val playerView = chain.thisObject as? View
+                            if (playerView != null) {
+                                val holder = synchronized(mediaIslandPlayerToHolder) { mediaIslandPlayerToHolder[playerView] }
+                                if (holder != null) {
+                                    applyMediaCardAdjustments(
+                                        holder,
+                                        KEY_HIDE_MEDIA_ISLAND_SOURCE_ICON,
+                                        KEY_MEDIA_ISLAND_INFO_VERTICAL_OFFSET,
+                                        true,
+                                        preferences,
+                                    )
+                                } else {
+                                    applyMediaIslandPlayerFallback(playerView, preferences)
+                                }
+                            }
+                            result
+                        }
+                }
+                playerClass.declaredMethods.filter {
+                    it.name == "onVisibilityChanged" && it.parameterTypes.size == 2
+                }.forEachIndexed { index, method ->
+                    method.isAccessible = true
+                    hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("media-island-player-visibility:$index")
+                        .intercept { chain ->
+                            val result = chain.proceed()
+                            val playerView = chain.thisObject as? View
+                            if (playerView != null && preferences.getBoolean(KEY_DISABLE_MEDIA_ISLAND_BOTTOM_GLOW, false)) {
+                                val holder = synchronized(mediaIslandPlayerToHolder) { mediaIslandPlayerToHolder[playerView] }
+                                val bgView = if (holder != null) {
+                                    readHolderView(holder, "mediaBgView")
+                                } else {
+                                    val bgId = playerView.resources.getIdentifier("media_bg_view", "id", SYSTEM_UI)
+                                    if (bgId != 0) playerView.findViewById(bgId) else null
+                                }
+                                applyMediaIslandBgGlowState(bgView, true)
+                            }
+                            result
+                        }
+                }
+            }.onFailure { error ->
+                btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not install PlayerIslandConstraintLayout hooks", error)
+            }
+
+            // Prevent MusicBgView belonging to the expanded media island from restarting its ambient
+            // glow shader when pull-down finishes or playback resumes while bottom glow is disabled.
+            runCatching {
+                val musicBgClass = classLoader.loadClass("com.mi.widget.view.MusicBgView")
+                musicBgClass.declaredMethods.filter {
+                    (it.name == "start" || it.name == "resume") && it.parameterTypes.isEmpty()
+                }.forEachIndexed { index, method ->
+                    method.isAccessible = true
+                    hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("media-island-music-bg:${method.name}:$index")
+                        .intercept { chain ->
+                            val view = chain.thisObject as? View
+                            if (view != null && mediaIslandBgViews.contains(view) &&
+                                preferences.getBoolean(KEY_DISABLE_MEDIA_ISLAND_BOTTOM_GLOW, false)
+                            ) {
+                                applyMediaIslandBgGlowState(view, true)
+                                return@intercept null
+                            }
+                            chain.proceed()
+                        }
+                }
+            }.onFailure { error ->
+                btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "Could not install MusicBgView guard hooks", error)
+            }
+        }
+
+        if (mediaCardPrefListener == null) {
+            val watchedKeys = setOf(
+                KEY_HIDE_SYSTEM_MEDIA_SOURCE_ICON,
+                KEY_HIDE_MEDIA_ISLAND_SOURCE_ICON,
+                KEY_SYSTEM_MEDIA_INFO_VERTICAL_OFFSET,
+                KEY_MEDIA_ISLAND_INFO_VERTICAL_OFFSET,
+                KEY_MEDIA_ISLAND_INFO_VERTICAL_OFFSET_ENABLED,
+                KEY_MEDIA_TITLE_ARTIST_SPACING,
+                KEY_MEDIA_COVER_CORNER_RADIUS_OFFSET,
+                KEY_DISABLE_MEDIA_ISLAND_BOTTOM_GLOW,
+            )
+            val listener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+                if (key != null && key !in watchedKeys) return@OnSharedPreferenceChangeListener
+                val snapshot = synchronized(mediaCardTrackedHolders) {
+                    mediaCardTrackedHolders.entries.map { it.key to it.value }
+                }
+                if (snapshot.isEmpty()) return@OnSharedPreferenceChangeListener
+                softGlassRefreshHandler.post {
+                    snapshot.forEach { (holder, spec) ->
+                        applyMediaCardAdjustments(
+                            holder,
+                            spec.sourceIconKey,
+                            spec.verticalOffsetKey,
+                            spec.isMediaIsland,
+                            prefs,
+                        )
+                    }
+                }
+            }
+            mediaCardPrefListener = listener
+            preferences.registerOnSharedPreferenceChangeListener(listener)
+        }
+    }
+
+    private fun applyMediaIslandPlayerFallback(playerView: View, preferences: SharedPreferences) {
+        val res = playerView.resources
+        val density = res.displayMetrics.density
+        fun byId(name: String): View? {
+            val id = res.getIdentifier(name, "id", SYSTEM_UI)
+            return if (id != 0) playerView.findViewById(id) else null
+        }
+        applyMediaCardViews(
+            appIcon = byId("icon"),
+            titleText = byId("header_title"),
+            artistText = byId("header_artist"),
+            albumView = byId("album_art"),
+            mediaBgView = byId("media_bg_view"),
+            density = density,
+            sourceIconKey = KEY_HIDE_MEDIA_ISLAND_SOURCE_ICON,
+            verticalOffsetKey = KEY_MEDIA_ISLAND_INFO_VERTICAL_OFFSET,
+            isMediaIsland = true,
+            preferences = preferences,
+        )
     }
 
     private fun applyMediaCardAdjustments(
         holder: Any?,
         sourceIconKey: String,
         verticalOffsetKey: String,
+        isMediaIsland: Boolean,
         preferences: SharedPreferences,
     ) {
         if (holder == null) return
-        fun view(fieldName: String): View? = runCatching {
-            holder.javaClass.getDeclaredField(fieldName).apply { isAccessible = true }.get(holder) as? View
-        }.getOrNull()
+        val density = readHolderView(holder, "player")?.resources?.displayMetrics?.density ?: return
+        applyMediaCardViews(
+            appIcon = readHolderView(holder, "appIcon"),
+            titleText = readHolderView(holder, "titleText"),
+            artistText = readHolderView(holder, "artistText"),
+            albumView = readHolderView(holder, "albumView"),
+            mediaBgView = if (isMediaIsland) readHolderView(holder, "mediaBgView") else null,
+            density = density,
+            sourceIconKey = sourceIconKey,
+            verticalOffsetKey = verticalOffsetKey,
+            isMediaIsland = isMediaIsland,
+            preferences = preferences,
+        )
+    }
 
-        if (preferences.getBoolean(sourceIconKey, false)) view("appIcon")?.visibility = View.GONE
+    private fun applyMediaCardViews(
+        appIcon: View?,
+        titleText: View?,
+        artistText: View?,
+        albumView: View?,
+        mediaBgView: View?,
+        density: Float,
+        sourceIconKey: String,
+        verticalOffsetKey: String,
+        isMediaIsland: Boolean,
+        preferences: SharedPreferences,
+    ) {
+        if (appIcon != null) {
+            if (preferences.getBoolean(sourceIconKey, false)) {
+                mediaCardHiddenAppIcons.add(appIcon)
+                if (appIcon.visibility != View.GONE) appIcon.visibility = View.GONE
+            } else if (mediaCardHiddenAppIcons.remove(appIcon)) {
+                appIcon.visibility = View.VISIBLE
+            }
+        }
 
-        val density = view("player")?.resources?.displayMetrics?.density ?: return
-        val vertical = -preferences.getInt(verticalOffsetKey, 0).coerceIn(-50, 50) * density
+        val verticalEnabled = if (isMediaIsland) {
+            preferences.getBoolean(
+                KEY_MEDIA_ISLAND_INFO_VERTICAL_OFFSET_ENABLED,
+                preferences.getInt(verticalOffsetKey, 0) != 0,
+            )
+        } else {
+            true
+        }
+        val vertical = if (verticalEnabled) {
+            -preferences.getInt(verticalOffsetKey, 0).coerceIn(-50, 50) * density
+        } else {
+            0f
+        }
         val spacing = preferences.getInt(KEY_MEDIA_TITLE_ARTIST_SPACING, 0).coerceIn(-30, 30) * density
-        view("titleText")?.translationY = vertical - spacing / 2f
-        view("artistText")?.translationY = vertical + spacing / 2f
+        titleText?.translationY = vertical - spacing / 2f
+        artistText?.translationY = vertical + spacing / 2f
 
         val cornerOffset = preferences.getInt(KEY_MEDIA_COVER_CORNER_RADIUS_OFFSET, 0).coerceIn(-30, 30)
-        if (cornerOffset != 0) {
-            view("albumView")?.let { album ->
-                val baseId = album.resources.getIdentifier("album_art_bg_radius", "dimen", SYSTEM_UI)
-                val baseRadius = if (baseId != 0) album.resources.getDimension(baseId) else 0f
+        if (albumView != null) {
+            if (cornerOffset != 0) {
+                synchronized(mediaCardOriginalAlbumOutlines) {
+                    if (!mediaCardOriginalAlbumOutlines.containsKey(albumView)) {
+                        mediaCardOriginalAlbumOutlines[albumView] = albumView.outlineProvider to albumView.clipToOutline
+                    }
+                }
+                val baseId = albumView.resources.getIdentifier("album_art_bg_radius", "dimen", SYSTEM_UI)
+                val baseRadius = if (baseId != 0) albumView.resources.getDimension(baseId) else 0f
                 val radius = (baseRadius + cornerOffset * density).coerceAtLeast(0f)
-                album.outlineProvider = object : ViewOutlineProvider() {
+                albumView.outlineProvider = object : ViewOutlineProvider() {
                     override fun getOutline(view: View, outline: Outline) {
                         outline.setRoundRect(0, 0, view.width, view.height, radius)
                     }
                 }
-                album.clipToOutline = true
-                album.invalidateOutline()
+                albumView.clipToOutline = true
+                albumView.invalidateOutline()
+            } else {
+                val restored = synchronized(mediaCardOriginalAlbumOutlines) {
+                    mediaCardOriginalAlbumOutlines.remove(albumView)
+                }
+                if (restored != null) {
+                    albumView.outlineProvider = restored.first
+                    albumView.clipToOutline = restored.second
+                    albumView.invalidateOutline()
+                }
             }
+        }
+
+        if (isMediaIsland) {
+            applyMediaIslandBgGlowState(
+                mediaBgView,
+                preferences.getBoolean(KEY_DISABLE_MEDIA_ISLAND_BOTTOM_GLOW, false),
+            )
         }
     }
 
@@ -4075,17 +4493,25 @@ class HyperSystemUiModule : XposedModule() {
         systemUiClassLoader: ClassLoader,
     ) {
         runCatching {
-            // Resolve delegates before either loadClass overload can re-enter their initialization.
+            // Resolve delegates before class discovery can re-enter their initialization.
             val recorderHook = os4100ScreenRecorderIslandHook
             val faceHook = lockscreenFaceUnlockHook
             val volumeHook = os4100MultiAppVolumeHook
             fun handleLoadedClass(loadedClass: Class<*>) {
-                // Every observer below targets com.*/miui.* classes only. Plugin startup loads
-                // thousands of boot-classpath classes; filtering them by name here keeps the
-                // discovery fan-out out of that path, which showed up in the SCREEN_OFF/ON ANR
-                // traces as nested ClassLoader.loadClass interceptions.
-                // Face unlock also matches vendor classes outside the usual SystemUI namespaces.
                 val name = loadedClass.name
+                if (softGlassThemeClassLoadGuardEnabled &&
+                    !dynamicPluginThemeHookInstalled &&
+                    name == MIUI_THEME_UTILS_CLASS
+                ) {
+                    installSoftGlassThemePluginClass(loadedClass, preferences)
+                }
+                if (cornerRadiusDiscoveryEnabled) {
+                    if (name in CORNER_DISCOVERY_TARGETS) installLoadedCornerRadiusHook(loadedClass, preferences)
+                    if (name in VOLUME_DISCOVERY_TARGETS) installLoadedVolumePanelHook(loadedClass, preferences)
+                    dispatchMultiAppVolumeClass(loadedClass, preferences, volumeHook)
+                }
+                // Reject unrelated loads before ThreadLocal writes and synchronized feature callbacks.
+                // Face unlock also matches vendor classes outside the usual SystemUI namespaces.
                 val faceTarget = faceHook.isDiscoveryTarget(name)
                 if (!faceTarget && !name.startsWith("com.") && !name.startsWith("miui.")) return
                 if (controlCenterClassDiscoveryInProgress.get() == true) return
@@ -4104,7 +4530,9 @@ class HyperSystemUiModule : XposedModule() {
                     islandSmoothingHook.onClassLoaded(loadedClass, preferences)
                     recorderHook.onPluginClassLoaded(loadedClass, preferences)
                 }
-                dispatchMultiAppVolumeClass(loadedClass, preferences, volumeHook)
+                if (!cornerRadiusDiscoveryEnabled) {
+                    dispatchMultiAppVolumeClass(loadedClass, preferences, volumeHook)
+                }
                 if (faceTarget) faceHook.onClassLoaded(loadedClass)
                 if ((name == CONTROL_CENTER_EDIT_BUTTON_CONTROLLER_CLASS ||
                     name == CONTROL_CENTER_CONTENT_DISTRIBUTOR_CLASS ||
@@ -4181,7 +4609,34 @@ class HyperSystemUiModule : XposedModule() {
                     controlCenterClassDiscoveryInProgress.remove()
                 }
             }
-            addClassLoadGuard { loadedClass -> handleLoadedClass(loadedClass) }
+            // Hook BaseDexClassLoader.findClass(String) once instead of stacking multiple
+            // ClassLoader.loadClass(String) / loadClass(String, boolean) hooks. findClass runs
+            // only on first DEX resolution per class (never on BootClassLoader or cached hits),
+            // eliminating deep InvocationTargetException stack-trace storms that triggered ANRs.
+            val findClassMethod = runCatching {
+                Class.forName("dalvik.system.BaseDexClassLoader", false, null)
+                    .getDeclaredMethod("findClass", String::class.java)
+                    .apply { isAccessible = true }
+            }.getOrNull()
+            if (findClassMethod != null) {
+                hook(findClassMethod)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .setId("systemui-unified-class-discovery")
+                    .intercept { chain ->
+                        val loadedClass = chain.proceed() as? Class<*> ?: return@intercept null
+                        handleLoadedClass(loadedClass)
+                        loadedClass
+                    }
+            } else {
+                hook(ClassLoader::class.java.getMethod("loadClass", String::class.java))
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .setId("systemui-unified-class-discovery-fallback")
+                    .intercept { chain ->
+                        val loadedClass = chain.proceed() as? Class<*> ?: return@intercept null
+                        handleLoadedClass(loadedClass)
+                        loadedClass
+                    }
+            }
             // The plugin may have loaded before SystemUI delivered its package callback.
             runCatching { systemUiClassLoader.loadClass(CONTROL_CENTER_EDIT_BUTTON_CONTROLLER_CLASS) }
                 .getOrNull()
@@ -4192,9 +4647,9 @@ class HyperSystemUiModule : XposedModule() {
             runCatching { systemUiClassLoader.loadClass(CONTROL_CENTER_EXPAND_CONTROLLER_CLASS) }
                 .getOrNull()
                 ?.let(::handleLoadedClass)
-            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Installed dynamic-island plugin class discovery hook")
+            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Installed unified SystemUI plugin class discovery hook")
         }.onFailure { error ->
-            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install dynamic-island plugin class discovery hook", error)
+            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install unified SystemUI plugin class discovery hook", error)
         }
     }
 
@@ -4237,6 +4692,14 @@ class HyperSystemUiModule : XposedModule() {
                     val view = chain.getArg(0) as? View
                     if (view?.javaClass?.name != "miui.systemui.dynamicisland.window.DynamicIslandWindowView" ||
                         !preferences.getBoolean(KEY_EXPANDED_ISLAND_BACKGROUND_ENABLED, false)) return@intercept chain.proceed()
+                    if (expandedIslandLiquidGlassHook.isActive(preferences)) {
+                        expandedIslandMaterialApplying.set(true)
+                        try {
+                            return@intercept chain.proceed(arrayOf(view, chain.getArg(1), 0, 0))
+                        } finally {
+                            expandedIslandMaterialApplying.remove()
+                        }
+                    }
                     val glass = resolveExpandedIslandGlass(preferences)
                     expandedIslandMaterialApplying.set(true)
                     try {
@@ -4258,28 +4721,109 @@ class HyperSystemUiModule : XposedModule() {
             val baseClass = classLoader.loadClass(DYNAMIC_ISLAND_BASE_CONTENT_CLASS)
             val method = baseClass.getDeclaredMethod("updateBackgroundBg", View::class.java, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
             val tokenField = baseClass.getDeclaredField("EXPANDED_GLASS_TOKEN").apply { isAccessible = true }
-            hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE).setId("dynamic-island-expanded-native-material").intercept { chain ->
-                val view = chain.getArg(0) as? View
-                if (view != null) expandedIslandGlassSurfaces.add(view)
-                val result = chain.proceed()
-                applyExpandedIslandNativeMaterial(view, tokenField.get(null), preferences, classLoader)
-                // The window owns the glass samples (50/500 in this plugin). Re-run its
-                // native update so edits and disabling take effect on the next expansion.
+            fun refreshWindowBlur(surface: View?) {
                 runCatching {
-                    val window = generateSequence(view) { it.parent as? View }.firstOrNull {
+                    val window = generateSequence(surface) { it.parent as? View }.firstOrNull {
                         it.javaClass.name == "miui.systemui.dynamicisland.window.DynamicIslandWindowView"
                     } ?: return@runCatching
                     val opened = classLoader.loadClass(MI_BLUR_COMPAT_CLASS)
                         .getMethod("getBackgroundMaterialOpened", Context::class.java).invoke(null, window.context)
                     window.javaClass.getMethod("updateWindowBlur", Boolean::class.javaPrimitiveType).invoke(window, opened)
                 }.onFailure { btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "Could not refresh expanded-island glass samples", it) }
+            }
+            hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE).setId("dynamic-island-expanded-native-material").intercept { chain ->
+                val view = chain.getArg(0) as? View
+                val isPromoted = (chain.getArg(1) as? Boolean) == true
+                if (view != null) {
+                    expandedIslandGlassSurfaces.add(view)
+                    synchronized(expandedIslandSurfaceOwners) {
+                        expandedIslandSurfaceOwners[view] = java.lang.ref.WeakReference(chain.thisObject) to isPromoted
+                    }
+                }
+                val result = chain.proceed()
+                val liquidActive = expandedIslandLiquidGlassHook.applyToView(view, preferences)
+                if (!liquidActive) {
+                    applyExpandedIslandNativeMaterial(view, tokenField.get(null), preferences, classLoader)
+                }
+                applyExpandedIslandGradient(view, preferences)
+                // The window owns the glass samples (50/500 in this plugin). Re-run its
+                // native update so edits and disabling take effect on the next expansion.
+                refreshWindowBlur(view)
                 result
             }
+            if (!expandedIslandGradientListenerInstalled) {
+                expandedIslandGradientListenerInstalled = true
+                val listener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+                    val isGradientKey = key == null || key.startsWith(EXPANDED_ISLAND_GRADIENT_PREFIX)
+                    val isLiquidKey = key == null ||
+                        key.startsWith(EXPANDED_ISLAND_LIQUID_GLASS_PREFIX) ||
+                        key == KEY_EXPANDED_ISLAND_BACKGROUND_ENABLED
+                    if (isGradientKey || isLiquidKey) {
+                        softGlassRefreshHandler.post {
+                            val targets = synchronized(expandedIslandGlassSurfaces) {
+                                expandedIslandGlassSurfaces.toList()
+                            }
+                            if (isLiquidKey) {
+                                expandedIslandLiquidGlassHook.onPreferencesChanged(prefs, targets) { surface ->
+                                    val ownerEntry = synchronized(expandedIslandSurfaceOwners) {
+                                        expandedIslandSurfaceOwners[surface]
+                                    }
+                                    val owner = ownerEntry?.first?.get()
+                                    if (owner != null) {
+                                        runCatching { method.invoke(owner, surface, ownerEntry.second) }
+                                    } else {
+                                        applyExpandedIslandNativeMaterial(surface, tokenField.get(null), prefs, classLoader)
+                                        applyExpandedIslandGradient(surface, prefs)
+                                    }
+                                }
+                                targets.forEach { surface ->
+                                    if (surface.isAttachedToWindow) {
+                                        applyExpandedIslandGradient(surface, prefs)
+                                        refreshWindowBlur(surface)
+                                    }
+                                }
+                            } else if (isGradientKey) {
+                                targets.forEach { surface ->
+                                    if (surface.isAttachedToWindow) {
+                                        applyExpandedIslandGradient(surface, prefs)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                expandedIslandGradientPrefsListener = listener
+                preferences.registerOnSharedPreferenceChangeListener(listener)
+            }
+            expandedIslandLiquidGlassHook.installTransitionHook(classLoader, preferences)
             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Installed 18.3 expanded-island material hook")
         }.onFailure { btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not install 18.3 expanded-island material hook", it) }
     }
 
+    private fun applyExpandedIslandGradient(view: View?, preferences: SharedPreferences) {
+        if (view == null) return
+        val gradient = readExpandedIslandGradientSettings(preferences)
+        val current = view.background
+        if (!gradient.enabled) {
+            if (current is ExpandedIslandGradientDrawable) {
+                view.background = current.wrappedBackground
+                view.invalidate()
+            }
+            return
+        }
+        if (current is ExpandedIslandGradientDrawable) {
+            if (current.updateSettings(gradient)) {
+                view.invalidate()
+            }
+        } else {
+            view.background = ExpandedIslandGradientDrawable(gradient, current)
+            view.invalidate()
+        }
+    }
+
     private val expandedIslandMaterialApplying = ThreadLocal<Boolean>()
+    private val expandedIslandLiquidGlassHook by lazy { ExpandedIslandLiquidGlassHook(this, TAG) }
+    private val expandedIslandSurfaceOwners = WeakHashMap<View, Pair<java.lang.ref.WeakReference<Any>, Boolean>>()
     private val expandedIslandGlassSurfaces = Collections.synchronizedSet(
         Collections.newSetFromMap(WeakHashMap<View, Boolean>()),
     )
@@ -4358,6 +4902,47 @@ class HyperSystemUiModule : XposedModule() {
     @Volatile private var volumeGlassTokenCache: Any? = null
     private val standaloneSoftGlassSurfaces = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
     private val classicCcShadeSurfaces = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
+    private val softGlassKnownSurfaces = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
+    private val softGlassKnownPanelLayers = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
+    @Volatile private var useControlPanelClassicCache: Boolean? = null
+    @Volatile private var useControlPanelObserverRegistered = false
+
+    private fun isClassicControlPanelMode(view: View): Boolean {
+        if (!useControlPanelObserverRegistered) {
+            val appCtx = view.context.applicationContext ?: view.context
+            synchronized(this) {
+                if (!useControlPanelObserverRegistered) {
+                    val resolver = appCtx.contentResolver
+                    useControlPanelClassicCache = runCatching {
+                        android.provider.Settings.System.getInt(resolver, "use_control_panel", 1) == 0
+                    }.getOrDefault(false)
+                    runCatching {
+                        resolver.registerContentObserver(
+                            android.provider.Settings.System.getUriFor("use_control_panel"),
+                            false,
+                            object : android.database.ContentObserver(softGlassRefreshHandler) {
+                                override fun onChange(selfChange: Boolean) {
+                                    useControlPanelClassicCache = runCatching {
+                                        android.provider.Settings.System.getInt(resolver, "use_control_panel", 1) == 0
+                                    }.getOrDefault(false)
+                                }
+                            },
+                        )
+                    }
+                    useControlPanelObserverRegistered = true
+                }
+            }
+        }
+        return useControlPanelClassicCache == true
+    }
+
+    private fun recordSoftGlassLegacyBlend(view: View, color: Int, mode: Int) {
+        synchronized(softGlassBaselines) {
+            val list = softGlassLegacyBlends.getOrPut(view) { arrayListOf() }
+            if (list.size >= 16) list.clear()
+            list.add(Point(color, mode))
+        }
+    }
     private val softGlassRefresh = Runnable {
         val surfaces = synchronized(softGlassBaselines) {
             softGlassBaselines.map { (view, setters) -> view to setters.toMap() }
@@ -4407,6 +4992,16 @@ class HyperSystemUiModule : XposedModule() {
 
     private fun rememberSoftGlassBaseline(view: View, method: Method, arguments: Array<Any?>) {
         if (softGlassRefreshing.get() == true) return
+        // When the main soft-glass feature is off and no retained surface (iOS notification
+        // clock glass / classic control-center shade) still owns this baseline store, do not
+        // keep recording new baselines after disable: it pollutes restoration data and wastes
+        // work. Replay + clearing on disable is handled by softGlassRefresh, whose replay
+        // already re-enters here with softGlassRefreshing set, so this gate never blocks restore.
+        val retainedByClock = iosNotificationClockGlassRuntime?.settings?.enabled == true &&
+            btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isHostedClockView(view)
+        val retainedByClassicShade = classicCcShadeRuntime?.settings?.enabled == true &&
+            isClassicCcShadeSurface(view)
+        if (softGlassRuntime?.settings?.enabled != true && !retainedByClock && !retainedByClassicShade) return
         synchronized(softGlassBaselines) { softGlassBaselines.getOrPut(view) { mutableMapOf() }[method] = arguments }
     }
 
@@ -4589,10 +5184,7 @@ class HyperSystemUiModule : XposedModule() {
     private fun classicCcShadeOverride(view: View): ClassicControlCenterSettings? {
         val s = classicCcShadeRuntime?.settings ?: return null
         if (!s.enabled || !s.shadeBackgroundCustomEnabled) return null
-        val isClassic = runCatching {
-            android.provider.Settings.System.getInt(view.context.contentResolver, "use_control_panel", 1) == 0
-        }.getOrDefault(false)
-        if (!isClassic) return null
+        if (!isClassicControlPanelMode(view)) return null
         return if (isClassicCcShadeSurface(view)) s else null
     }
 
@@ -4600,10 +5192,7 @@ class HyperSystemUiModule : XposedModule() {
         val s = classicCcShadeRuntime?.settings ?: return null
         if (!s.enabled || s.shadeBackgroundCustomEnabled || s.useGlobalSoftGlass) return null
         if (s.softGlass.refractionBlur == 100) return null
-        val isClassic = runCatching {
-            android.provider.Settings.System.getInt(view.context.contentResolver, "use_control_panel", 1) == 0
-        }.getOrDefault(false)
-        if (!isClassic) return null
+        if (!isClassicControlPanelMode(view)) return null
         return if (isClassicCcShadeSurface(view)) s.softGlass.refractionBlur else null
     }
 
@@ -4621,6 +5210,7 @@ class HyperSystemUiModule : XposedModule() {
             volumePanelSurfaceRoots.add(view)
             return volumeGlobalGlassSelected()
         }
+        if (softGlassKnownSurfaces.contains(view)) return true
         if (softGlassRefreshing.get() == true || isNotificationRowBackground(view) ||
             isShadeBackgroundView(view) || isMediaNotificationView(view)
         ) {
@@ -4639,6 +5229,7 @@ class HyperSystemUiModule : XposedModule() {
                 name.startsWith("com.android.systemui.shade.") ||
                 name.startsWith("com.miui.systemui.shade.")
             ) {
+                softGlassKnownSurfaces.add(view)
                 return true
             }
         }
@@ -4652,6 +5243,7 @@ class HyperSystemUiModule : XposedModule() {
         ) return false
         val volumeGlobal = volumeGlobalGlassSelected()
         if ((volumeGlobal && isVolumePanelSurface(view)) || isShadeBackgroundView(view)) return true
+        if (softGlassKnownPanelLayers.contains(view)) return true
         // Inspect the stack trace at most ONCE instead of up to 4 separate times.
         val stack = Thread.currentThread().stackTrace
         for (frame in stack) {
@@ -4660,7 +5252,10 @@ class HyperSystemUiModule : XposedModule() {
             if (name.contains("ShadeBlendBlurController", ignoreCase = true) ||
                 name.contains("ShadeWindowBlurController", ignoreCase = true) ||
                 name.contains("ShadeSolidBackgroundController", ignoreCase = true)
-            ) return true
+            ) {
+                softGlassKnownPanelLayers.add(view)
+                return true
+            }
         }
         return false
     }
@@ -4826,7 +5421,7 @@ class HyperSystemUiModule : XposedModule() {
                             softGlassBlur(chain.getArg(1) as Int, classicShade.shadeGlassBlur),
                         ))
                     }
-                    if (isClassicCcShadeSurface(view)) {
+                    if (classicCcShadeRuntime?.settings?.enabled == true && isClassicCcShadeSurface(view)) {
                         rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0), chain.getArg(1)))
                     }
                     if (!settings.enabled) {
@@ -4864,7 +5459,7 @@ class HyperSystemUiModule : XposedModule() {
                         rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0)))
                         return@intercept chain.proceedWith(view, arrayOf(softGlassBlur(chain.getArg(0) as Int, classicShade.shadeBackgroundBlur)))
                     }
-                    if (isClassicCcShadeSurface(view)) {
+                    if (classicCcShadeRuntime?.settings?.enabled == true && isClassicCcShadeSurface(view)) {
                         rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0)))
                     }
                     clearFrostHooks?.handleBackgroundBlurRadius(view, method, chain.getArg(0) as Int) { args ->
@@ -4893,7 +5488,7 @@ class HyperSystemUiModule : XposedModule() {
                         rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0)))
                         return@intercept chain.proceedWith(view, arrayOf(softGlassScale(chain.getArg(0) as Float, classicShade.shadeBackgroundScale)))
                     }
-                    if (isClassicCcShadeSurface(view)) {
+                    if (classicCcShadeRuntime?.settings?.enabled == true && isClassicCcShadeSurface(view)) {
                         rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0)))
                     }
                     clearFrostHooks?.handleBackgroundBlurScaleRatio(view, method, chain.getArg(0) as Float) { args ->
@@ -4935,7 +5530,7 @@ class HyperSystemUiModule : XposedModule() {
                             softGlassBlendDispatching.remove()
                         }
                     }
-                    if (isClassicCcShadeSurface(view)) {
+                    if (classicCcShadeRuntime?.settings?.enabled == true && isClassicCcShadeSurface(view)) {
                         val copy = ArrayList(original.filterIsInstance<Point>().map { Point(it.x, it.y) })
                         rememberSoftGlassBaseline(view, method, arrayOf(copy))
                     }
@@ -4978,8 +5573,8 @@ class HyperSystemUiModule : XposedModule() {
                 if (softGlassBlendDispatching.get() == true || clearFrostHooks?.isDispatching() == true) return@intercept chain.proceed()
                 val clockSettings = iosClockGlassSettings(view)
                 if (clockSettings != null) {
-                    if (softGlassRefreshing.get() != true) synchronized(softGlassBaselines) {
-                        softGlassLegacyBlends.getOrPut(view) { arrayListOf() }.add(Point(chain.getArg(0) as Int, chain.getArg(1) as Int))
+                    if (softGlassRefreshing.get() != true) {
+                        recordSoftGlassLegacyBlend(view, chain.getArg(0) as Int, chain.getArg(1) as Int)
                     }
                     softGlassBlendDispatching.set(true)
                     return@intercept try {
@@ -4990,8 +5585,8 @@ class HyperSystemUiModule : XposedModule() {
                 }
                 val classicShade = classicCcShadeOverride(view)
                 if (classicShade != null) {
-                    if (softGlassRefreshing.get() != true) synchronized(softGlassBaselines) {
-                        softGlassLegacyBlends.getOrPut(view) { arrayListOf() }.add(Point(chain.getArg(0) as Int, chain.getArg(1) as Int))
+                    if (softGlassRefreshing.get() != true) {
+                        recordSoftGlassLegacyBlend(view, chain.getArg(0) as Int, chain.getArg(1) as Int)
                     }
                     softGlassBlendDispatching.set(true)
                     return@intercept try {
@@ -5000,15 +5595,13 @@ class HyperSystemUiModule : XposedModule() {
                         softGlassBlendDispatching.remove()
                     }
                 }
-                if (isClassicCcShadeSurface(view) && softGlassRefreshing.get() != true) {
-                    synchronized(softGlassBaselines) {
-                        softGlassLegacyBlends.getOrPut(view) { arrayListOf() }.add(Point(chain.getArg(0) as Int, chain.getArg(1) as Int))
-                    }
+                if (classicCcShadeRuntime?.settings?.enabled == true && isClassicCcShadeSurface(view) && softGlassRefreshing.get() != true) {
+                    recordSoftGlassLegacyBlend(view, chain.getArg(0) as Int, chain.getArg(1) as Int)
                 }
                 if (clearFrostHooks?.isActive(view) == true) return@intercept chain.proceed()
                 if (!settings.enabled || !isSoftGlassBlendSurface(view)) return@intercept chain.proceed()
-                if (softGlassRefreshing.get() != true) synchronized(softGlassBaselines) {
-                    softGlassLegacyBlends.getOrPut(view) { arrayListOf() }.add(Point(chain.getArg(0) as Int, chain.getArg(1) as Int))
+                if (softGlassRefreshing.get() != true) {
+                    recordSoftGlassLegacyBlend(view, chain.getArg(0) as Int, chain.getArg(1) as Int)
                 }
                 // Native glass still needs the points for its backdrop sampler. Keep their
                 // original alpha for volume and heads-up surfaces to avoid double dimming.
@@ -5037,7 +5630,7 @@ class HyperSystemUiModule : XposedModule() {
                             softGlassBlendDispatching.remove()
                         }
                     }
-                    if (originalSelf != null && isClassicCcShadeSurface(view)) {
+                    if (originalSelf != null && classicCcShadeRuntime?.settings?.enabled == true && isClassicCcShadeSurface(view)) {
                         val copy = ArrayList(originalSelf.filterIsInstance<Point>().map { Point(it.x, it.y) })
                         rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0), copy))
                     }
@@ -5064,6 +5657,11 @@ class HyperSystemUiModule : XposedModule() {
                 .intercept { chain ->
                     val view = chain.thisObject as? View ?: return@intercept chain.proceed()
                     val settings = softGlassRuntime?.settings ?: return@intercept chain.proceed()
+                    val classicEnabled = classicCcShadeRuntime?.settings?.enabled == true
+                    val clearFrostEnabled = clearFrostHooks?.isEnabled() == true
+                    if (!classicEnabled && !settings.enabled && !clearFrostEnabled) {
+                        return@intercept chain.proceed()
+                    }
                     val classicShade = classicCcShadeOverride(view)
                     if (classicShade != null &&
                         (softGlassRefreshing.get() == true || stackContainsAny("ShadeWindowBlurController", "ShadeSolidBackgroundController"))
@@ -5071,7 +5669,7 @@ class HyperSystemUiModule : XposedModule() {
                         rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0)))
                         return@intercept chain.proceedWith(view, arrayOf(softGlassColorAlpha(chain.getArg(0) as Int, classicShade.shadeBackgroundOpacity)))
                     }
-                    if (stackContainsAny("ShadeWindowBlurController", "ShadeSolidBackgroundController") && isClassicCcShadeSurface(view)) {
+                    if (classicEnabled && stackContainsAny("ShadeWindowBlurController", "ShadeSolidBackgroundController") && isClassicCcShadeSurface(view)) {
                         rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0)))
                     }
                     clearFrostHooks?.handleBackgroundColor(view, method, chain.getArg(0) as Int) { args ->
@@ -6977,8 +7575,10 @@ class HyperSystemUiModule : XposedModule() {
                     val result = chain.proceed()
                     runCatching {
                         val instance = chain.thisObject
-                        if (pluginClass.getMethod("getPackageName").invoke(instance) == AOD) {
+                        val pluginPkg = pluginClass.getMethod("getPackageName").invoke(instance)
+                        if (pluginPkg == AOD) {
                             pluginClass.getMethod("getPlugin").invoke(instance)?.javaClass?.classLoader?.let { pluginLoader ->
+                                if (!boundAodPluginClassLoaders.add(pluginLoader)) return@let
                                 HookModuleSafety.deferInstall(Runnable {
                                     runCatching {
                                         lockscreenHooks.installShortcutGestureHooks(pluginLoader, preferences)
@@ -6994,6 +7594,41 @@ class HyperSystemUiModule : XposedModule() {
                                         installVideoWallpaperGlassSupportHook(pluginLoader, preferences)
                                     }.onFailure { btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not bind AOD shortcut plugin", it) }
                                 })
+                            }
+                        } else if (pluginPkg == SYSTEM_UI_PLUGIN) {
+                            pluginClass.getMethod("getPlugin").invoke(instance)?.javaClass?.classLoader?.let { pluginLoader ->
+                                if (!boundSystemUiPluginClassLoaders.add(pluginLoader)) return@let
+                                boundSystemUiPluginClassLoader = pluginLoader
+                                // Bind plugin-hosted hooks once cleanly outside BaseDexClassLoader.findClass
+                                // so class loading is not stalled by re-entrant hook installation or retries.
+                                controlCenterHooks.installHeaderHooks(pluginLoader, preferences)
+                                islandSmoothingHook.install(pluginLoader, preferences)
+                                installKnownCornerRadiusHooks(pluginLoader, preferences)
+                                if (!controlCenterEditButtonHookInstalled ||
+                                    !controlCenterContentDistributorHookInstalled ||
+                                    !controlCenterTopButtonsHookInstalled ||
+                                    !controlCenterMainPanelHookInstalled
+                                ) {
+                                    installControlCenterEditButtonHook(pluginLoader, preferences)
+                                }
+                                if (!globalActionsHookInstalled) {
+                                    installGlobalActionsHook(pluginLoader)
+                                }
+                                systemUiHooks.installPowerMenuHooks(pluginLoader, preferences)
+                                os4100MultiAppVolumeHook.installKnown(pluginLoader, preferences)
+                                if (!dynamicIslandHooksInstalled) {
+                                    dynamicIslandHooksInstalled = true
+                                    runCatching { installDynamicIslandHooks(pluginLoader, preferences) }
+                                        .onFailure { dynamicIslandHooksInstalled = false }
+                                }
+                                if (!focusIslandWhitelistPluginHooksInstalled) {
+                                    focusIslandWhitelistPluginHooksInstalled =
+                                        installFocusIslandWhitelistPluginHooks(pluginLoader, preferences)
+                                }
+                                if (!softGlassThemePluginHookInstalled) {
+                                    installSoftGlassThemePluginHook(pluginLoader, preferences)
+                                    softGlassThemePluginHookInstalled = true
+                                }
                             }
                         }
                     }.onFailure { btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not bind AOD shortcut plugin", it) }
@@ -11327,11 +11962,13 @@ class HyperSystemUiModule : XposedModule() {
     private val convertedHeadsUpRows = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
 
     private fun isHeadsUpNotificationSurface(view: View): Boolean {
-        if (headsUpGlassDispatching.get() == true || stackContainsClass("HeadsUpNotification")) return true
-        return generateSequence(view) { it.parent as? View }.any { candidate ->
+        if (headsUpGlassDispatching.get() == true) return true
+        val inHeadsUpRow = generateSequence(view) { it.parent as? View }.any { candidate ->
             candidate.javaClass.name.endsWith("ExpandableNotificationRow") &&
                 runCatching { candidate.javaClass.getMethod("isHeadsUpState").invoke(candidate) == true }.getOrDefault(false)
         }
+        if (inHeadsUpRow) return true
+        return isNotificationRowBackground(view) && stackContainsClass("HeadsUpNotification")
     }
 
     private fun installHeadsUpNotificationSoftGlassHooks(
@@ -11445,26 +12082,18 @@ class HyperSystemUiModule : XposedModule() {
 
     private fun installCornerRadiusHooks(preferences: SharedPreferences) {
         controlCenterRadiusRuntime = ControlCenterRadiusRuntimeSettings(preferences)
-        // Accessing the lazy delegate inside loadClass can deadlock SystemUI at startup.
-        val volumeHook = os4100MultiAppVolumeHook
-        // MIUI loads its Control Center implementation through a plugin class loader.
-        // Discover target classes at the point that loader resolves them.
-        addClassLoadGuard { loadedClass ->
-            val name = loadedClass.name
-            if (name.startsWith("miui.")) {
-                if (name in CORNER_DISCOVERY_TARGETS) installLoadedCornerRadiusHook(loadedClass, preferences)
-                if (name in VOLUME_DISCOVERY_TARGETS) installLoadedVolumePanelHook(loadedClass, preferences)
-            }
-            dispatchMultiAppVolumeClass(loadedClass, preferences, volumeHook)
-        }
+        // Class discovery runs through the single unified BaseDexClassLoader.findClass hook
+        // in installDynamicIslandClassDiscovery so SystemUI never stacks duplicate loadClass hooks.
+        cornerRadiusDiscoveryEnabled = true
 
         if (ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) hook(View::class.java.getMethod("setBackground", Drawable::class.java))
             .setExceptionMode(ExceptionMode.PROTECTIVE)
             .setId("slider-background-radius")
             .intercept { chain ->
                 val result = chain.proceed()
-                val view = chain.thisObject as View
-                applyControlCenterDrawableRadius(view, preferences)
+                if (chain.getArg(0) is GradientDrawable) {
+                    applyControlCenterDrawableRadius(chain.thisObject as View, preferences)
+                }
                 result
             }
     }
@@ -12736,12 +13365,12 @@ class HyperSystemUiModule : XposedModule() {
 
     private fun applyControlCenterDrawableRadius(view: View, preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) return
+        val drawable = view.background as? GradientDrawable ?: return
         val settings = controlRadiusSettings(preferences)
         if ((!settings.enabled || settings.sliders == 0 && settings.deviceCenter == 0) && controlDrawableBaselines.isEmpty()) return
         val device = view.javaClass.name == DEVICE_CENTER_ENTRY
         if (!device && !isControlCenterSliderBackgroundPart(view)) return
         val offset = if (device) settings.deviceCenter else settings.sliders
-        val drawable = view.background as? GradientDrawable ?: return
         if ((!settings.enabled || offset == 0) && !controlDrawableBaselines.containsKey(drawable)) {
             if (device) updateControlOutline(view, drawable.cornerRadius, false)
             return
@@ -12791,23 +13420,57 @@ class HyperSystemUiModule : XposedModule() {
         }.onFailure { error -> btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "Device center radius hook unavailable", error) }
     }
 
+    private val dimensionTargetNameCache = WeakHashMap<Resources, android.util.SparseArray<String>>()
+    @Volatile private var lastDimensionResources: Resources? = null
+    @Volatile private var lastDimensionTable: android.util.SparseArray<String>? = null
+
+    private fun resolveTargetDimensionName(resources: Resources, resourceId: Int): String? {
+        if (resourceId == 0) return null
+        val table = if (resources === lastDimensionResources) {
+            lastDimensionTable
+        } else {
+            null
+        } ?: synchronized(dimensionTargetNameCache) {
+            dimensionTargetNameCache.getOrPut(resources) {
+                android.util.SparseArray<String>(TARGET_REPLACEMENT_DIMENSION_NAMES.size * 2).apply {
+                    for (entryName in TARGET_REPLACEMENT_DIMENSION_NAMES) {
+                        val sysId = runCatching { resources.getIdentifier(entryName, "dimen", SYSTEM_UI) }.getOrDefault(0)
+                        if (sysId != 0) put(sysId, entryName)
+                        val pluginId = runCatching { resources.getIdentifier(entryName, "dimen", SYSTEM_UI_PLUGIN) }.getOrDefault(0)
+                        if (pluginId != 0 && pluginId != sysId) put(pluginId, entryName)
+                    }
+                }
+            }.also {
+                lastDimensionResources = resources
+                lastDimensionTable = it
+            }
+        }
+        return table.get(resourceId)
+    }
+
     private fun replaceDimensionIfNeeded(
         resources: Resources,
         resourceId: Int,
         original: Float,
         preferences: SharedPreferences,
-    ): Float = replacementDp(resources.entryName(resourceId), original / resources.displayMetrics.density, preferences)
-        ?.let { it * resources.displayMetrics.density }
-        ?: original
+    ): Float {
+        val name = resolveTargetDimensionName(resources, resourceId) ?: return original
+        return replacementDp(name, original / resources.displayMetrics.density, preferences)
+            ?.let { it * resources.displayMetrics.density }
+            ?: original
+    }
 
     private fun replaceDimensionPixelIfNeeded(
         resources: Resources,
         resourceId: Int,
         original: Int,
         preferences: SharedPreferences,
-    ): Int = replacementDp(resources.entryName(resourceId), original / resources.displayMetrics.density, preferences)
-        ?.let { (it * resources.displayMetrics.density + 0.5f).toInt() }
-        ?: original
+    ): Int {
+        val name = resolveTargetDimensionName(resources, resourceId) ?: return original
+        return replacementDp(name, original / resources.displayMetrics.density, preferences)
+            ?.let { (it * resources.displayMetrics.density + 0.5f).toInt() }
+            ?: original
+    }
 
     private fun replacementDp(name: String?, originalDp: Float, preferences: SharedPreferences): Float? {
         val section = when (name) {
@@ -12917,15 +13580,17 @@ class HyperSystemUiModule : XposedModule() {
         value.coerceIn(0f, 60f) * view.resources.displayMetrics.density
 
     private fun isControlCenterSliderPart(view: View): Boolean {
-        val idName = runCatching { view.resources.getResourceEntryName(view.id) }.getOrNull()
+        val idName = cachedResourceEntryName(view) ?: return false
         return idName in SLIDER_PART_IDS && generateSequence(view.parent) { it.parent }
             .filterIsInstance<View>()
             .any { parent -> parent.javaClass.name.contains("ToggleSlider") }
     }
 
     private fun isControlCenterSliderBackgroundPart(view: View): Boolean {
-        val idName = runCatching { view.resources.getResourceEntryName(view.id) }.getOrNull()
-        return idName == "progress_bg" && isControlCenterSliderPart(view)
+        val idName = cachedResourceEntryName(view) ?: return false
+        return idName == "progress_bg" && generateSequence(view.parent) { it.parent }
+            .filterIsInstance<View>()
+            .any { parent -> parent.javaClass.name.contains("ToggleSlider") }
     }
 
     private fun volumeResourceName(view: View): String = synchronized(volumeResourceNames) {
@@ -12988,6 +13653,7 @@ class HyperSystemUiModule : XposedModule() {
         @Volatile private var superWallpaperDepthActive = false
         private const val SETTINGS_PACKAGE = "com.android.settings"
         private const val AIRDROP_PACKAGE = "com.miui.mishare.connectivity"
+        private const val INTENT_RESOLVER_PACKAGE = "com.android.intentresolver"
         private const val GMS_PACKAGE = "com.google.android.gms"
         private const val KEY_HIDE_APP_ICON = "hide_app_icon"
         private const val TAG = "HyperSystemUIHook"
@@ -13251,6 +13917,19 @@ class HyperSystemUiModule : XposedModule() {
         private const val ISLAND_STATE_CALLBACK_CONTROLLER_CLASS =
             "miui.systemui.dynamicisland.event.IslandStateCallbackController"
         private const val DYNAMIC_ISLAND_SOURCE_PACKAGE_KEY = "miui.source.pkg"
+        private val VISIBILITY_TARGET_VIEW_NAMES = setOf(
+            "qs_customize_button",
+            "mobile_signal",
+            "mobile_signal_container",
+            "mini_window_bar",
+            "mobile_type",
+            "mobile_special_5G",
+            "mobile_type_single",
+            "wifi_standard",
+            "wifi_activity",
+            "mobile_left_mobile_inout",
+            "battery_text_digit_view",
+        )
         private val SLIDER_PART_IDS = setOf("progress_bg")
         private val SHADE_BACKGROUND_IDS = setOf(
             "shade_background",
@@ -13381,6 +14060,23 @@ class HyperSystemUiModule : XposedModule() {
             "volume_dialog_background_blur_radius",
             "volume_dialog_background_surface_blur_radius",
         )
+        private val TARGET_REPLACEMENT_DIMENSION_NAMES = VOLUME_PANEL_MATERIAL_DIMENSION_NAMES + setOf(
+            "miui_volume_column_width",
+            "flip_tiny_miui_volume_column_width",
+            "o3_miui_ringer_btn_width",
+            "miui_volume_column_height",
+            "flip_tiny_miui_volume_column_height",
+            "big_island_min_width",
+            "small_island_width",
+            "island_space",
+            "notification_item_bg_radius",
+            "status_bar_clock_size_new",
+            "status_bar_padding_end",
+            "status_bar_padding_start",
+            "status_bar_height",
+            "status_bar_padding_top",
+        )
+        private const val KEY_DISABLE_MEDIA_ISLAND_BOTTOM_GLOW = "disable_media_island_bottom_glow"
         private const val KEY_VOLUME_PANEL_MATERIAL_ENABLED = "volume_panel_material_enabled"
         private const val KEY_DEVICE_CENTER_RADIUS_ENABLED = "device_center_radius_enabled"
         private const val KEY_DEVICE_CENTER_RADIUS = "device_center_radius"
@@ -13644,9 +14340,6 @@ class HyperSystemUiModule : XposedModule() {
         private var controlCenterMainPanelHookInstalled = false
         private val controlCenterClassDiscoveryInProgress = ThreadLocal.withInitial<Boolean> { false }
         private val controlCenterLoadDiscoveryClasses = Collections.synchronizedSet(mutableSetOf<Class<*>>())
-        @Volatile private var classLoadGuards: Array<(Class<*>) -> Unit> = emptyArray()
-        private var classLoadDispatchInstalled = false
-        private val classLoadGuardLock = Any()
         private var controlCenterPreferenceListenerInstalled = false
         private var controlCenterHookRetryScheduled = false
         private val globalActionsLock = Any()

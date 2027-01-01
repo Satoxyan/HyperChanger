@@ -174,6 +174,9 @@ void seed_solidified_assets_if_missing() {
             "hyperdock-reveal-duration",
             "hyperchanger-launch-tilt",
             "hyperchanger-icon-no-clip",
+            "hyperchanger-night-icons",
+            "hyperchanger-app-nomask",
+            "hyperchanger-shortcut-nomask",
         };
     }
 
