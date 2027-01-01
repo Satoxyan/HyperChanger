@@ -1279,9 +1279,23 @@ public final class CoverPush {
             @Override
             public void run() {
                 if (gen != Main.sPushGen) return;
+                // The player will confirm this track through the wasPredicted() path, which skips
+                // the normal push that normally records these. Without them the wallpaper holds
+                // this artwork while sArtPrint still names the old one, and returning to that
+                // track later reads as stale and never repaints it.
+                recordArtPushed(art, artPrint(art), "");
                 pushArtToWallpaper(ctx, true, art);
             }
         });
+    }
+
+    private static void recordArtPushed(Bitmap art, int print, String key) {
+        if (art == null) return;
+        sArtPrint = print;
+        sArtW = art.getWidth();
+        sArtH = art.getHeight();
+        sArtLong = Math.max(sArtW, sArtH);
+        sArtKey = key;
     }
 
     /** What the wallpaper currently shows, coarsely, so a stale source can be recognised. */
@@ -1656,13 +1670,7 @@ public final class CoverPush {
                 // Only when something is really going out. A push with no art leaves the
                 // wallpaper showing what it already showed, and recording 0 here would claim it
                 // was empty and disarm the stale-art check on the next track change.
-                if (art != null) {
-                    sArtPrint = print;
-                    sArtW = art.getWidth();
-                    sArtH = art.getHeight();
-                    sArtLong = Math.max(sArtW, sArtH);
-                    sArtKey = Main.sTrackKey;
-                }
+                if (art != null) recordArtPushed(art, print, Main.sTrackKey);
                 Main.sCtTries = attempt + 1;
                 Main.sCtArt = android.os.SystemClock.uptimeMillis();
                 pushArtToWallpaper(ctx, true, art);
