@@ -3151,6 +3151,9 @@ public class WallpaperProbe {
      */
     private static void applyArt(Bitmap b, boolean reload, boolean fade) {
         if (!btm.m.os4.systemuihook.HyperMusicCoverRuntimeBridge.coverAllowed()) return;
+        // Only the push for the tap's kept cover may be passed over; any later picture
+        // replaces that claim.
+        sKeptShown = null;
         sTmMain = SystemClock.uptimeMillis();
         // Read before sArt moves: on the way into cover mode this is the lock wallpaper, and on
         // a track change it is the album that is on screen right now.
@@ -3448,9 +3451,9 @@ public class WallpaperProbe {
         // Kept for as long as it is on screen again (DROP_COMPOSED looks at sArt).
         composer().removeCallbacks(DROP_COMPOSED);
         if (sLyricBlurWant && !frostedHas(c.sharp)) cacheFrosted(c.sharp, frostOf(c, w, h));
-        sKeptShown = preKey;
         Xp.log(TAG + "cover put up from the tap, kept composition");
         applyArt(c.sharp, reload, fade);
+        sKeptShown = preKey;
         final CoverCompose.Source src = c.source;
         if (src != null && sCtx != null) saveSourceLater(sCtx, src, sCardMode);
     }
