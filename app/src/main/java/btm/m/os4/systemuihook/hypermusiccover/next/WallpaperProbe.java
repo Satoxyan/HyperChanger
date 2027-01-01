@@ -2477,8 +2477,8 @@ public class WallpaperProbe {
                             // cover to itself is all it would make.
                             String pk = i.getStringExtra("prekey");
                             Composed kc = sComposed;
-                            if (pk != null && pk.equals(sKeptShown) && kc != null
-                                    && sArt == kc.sharp) {
+                            if (pk != null && kc != null && pk.equals(sKeptShown)
+                                    && pk.equals(kc.preKey) && sArt == kc.sharp) {
                                 Xp.log(TAG + "push for the cover the tap put up, passed over");
                                 return;
                             }
