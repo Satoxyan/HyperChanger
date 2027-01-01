@@ -2026,10 +2026,6 @@ public final class LyricSource {
             race(0, pkg, ctx, id, dir, q, r);
         }
         boolean instrumental = dropPlaceholder(r);
-        if (r.lines.isEmpty() && req.moreSources && q != null && !instrumental) {
-            web(pkg, q, r);
-            dropPlaceholder(r);
-        }
         r.lines = LyricParse.splitInlineTranslations(r.lines);
         if (!r.lines.isEmpty() && (req.wantTranslation || req.wantRomanization)) {
             try {
