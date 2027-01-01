@@ -18,6 +18,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import btm.m.os4.systemuihook.ModuleLog as Log
+import btm.m.os4.systemuihook.hypermusiccover.next.ClockRoom
 import btm.m.os4.systemuihook.newnotificationcenter.LiquidGlassEdgeView
 import io.github.libxposed.api.XposedInterface.ExceptionMode
 import java.lang.ref.WeakReference
@@ -1269,7 +1270,6 @@ internal class LockscreenCurtainUnlockHooks(
     }
 
     private fun resetCurtainToIdle(state: PanelCurtainState) {
-        releaseClockPoseHold()
         resetVelocitySamples()
         dragCatchupActive = false
         dragCatchupSpring.stop()
@@ -1291,6 +1291,7 @@ internal class LockscreenCurtainUnlockHooks(
             updateWallpaperDimAlpha(state, 0f)
             restoreDepthInitialTranslation(state)
         }
+        releaseClockPoseHold()
     }
 
     private fun ensureCurtainView(state: PanelCurtainState) {
@@ -1663,9 +1664,11 @@ internal class LockscreenCurtainUnlockHooks(
         }
         clockPoseHoldForCurtain = true
         clockPoseHoldActive = true
+        ClockRoom.holdSwipe(true)
     }
 
     private fun releaseClockPoseHold() {
+        ClockRoom.holdSwipe(false)
         clockPoseHoldForCurtain = false
         clockPoseHoldActive = false
         clockPoseRootRef = null

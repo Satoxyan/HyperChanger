@@ -23,6 +23,24 @@ public final class ClockRoom {
     static boolean sRoomReasserting;
 
     /**
+     * The swipe-up curtain lifts the notification views with setTranslationY. stackContentTop()
+     * reads their on-screen position, so without this the lifted rows look higher every frame
+     * and the clock shrinks/shifts during the swipe even though the hold keeps its pose.
+     */
+    static volatile boolean sSwipeHeld;
+
+    /** Freeze the room at the pose on screen while the curtain holds the clock. */
+    public static void holdSwipe(boolean held) {
+        if (held == sSwipeHeld) return;
+        sSwipeHeld = held;
+        if (held && sRoomEasing) {
+            Gen.unframe(ROOM_FRAME);
+            sRoomEasing = false;
+            sRoomSoft = 0f;
+        }
+    }
+
+    /**
      * The clock gives way to the notifications only as far as they really reach: the stack's
      * own figure keeps room for one big notification whatever is there (NotificationStacking
      * Interactor.calculateKeyguardNotifTop), so a single short row by the pill shrank a clock
@@ -30,6 +48,7 @@ public final class ClockRoom {
      * reach up still push it as they always did.
      */
     static float roomForRows(float requested) {
+        if (sSwipeHeld) return Float.isNaN(sRoomShown) ? requested : sRoomShown;
         float room = roomForRowsNow(requested);
         // An empty stack must immediately give back the edited clock position. Easing from
         // an old notification constraint across a doze can otherwise retain a squeezed pose.
@@ -212,7 +231,7 @@ public final class ClockRoom {
         @Override
         public void doFrame(long frameTimeNanos) {
             if (!sRoomEasing) return;
-            if (Main.sHoldY != null || !Main.sScreenOn) {
+            if (Main.sHoldY != null || sSwipeHeld || !Main.sScreenOn) {
                 sRoomEasing = false;
                 return;
             }
@@ -240,7 +259,7 @@ public final class ClockRoom {
      * A small nudge passes its equal-value early-out; roomForRows supplies the current boundary.
      */
     public static void reassertClockRoom() {
-        if (Main.sHoldY != null) return;
+        if (Main.sHoldY != null || sSwipeHeld) return;
         if (systemClockUnobstructed()) {
             resetClockRoom(Main.sLastSystemY);
             return;
