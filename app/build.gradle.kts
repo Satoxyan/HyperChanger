@@ -102,14 +102,7 @@ androidComponents {
     }
 }
 
-// The AAR metadata gate is disabled for every module in the root build.gradle.kts
-// (miuix rc06 / Compose BOM 2026.08 request compileSdk 37.2 while we build on 37.0).
-
 dependencies {
-    // Merged HyperMusicCover-Enhanced (single APK, same Xposed identity).
-    implementation(project(":hmc-enhanced"))
-    implementation(project(":hyper-transit"))
-
     implementation("io.github.itoseo:coui:0.0.1-alpha8")
     implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc06")
     implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.5-rc06")
@@ -124,8 +117,6 @@ dependencies {
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("io.github.kyant0:shapes:1.2.0")
 
-    // Compose is unified on the AndroidX BOM that hmc-enhanced also uses (the host
-    // sources import androidx.compose.* directly).
     implementation(platform("androidx.compose:compose-bom:2026.08.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")

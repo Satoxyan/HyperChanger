@@ -38,7 +38,7 @@ HyperChanger は、Xiaomi HyperOS 4 向けのモダンな Xposed モジュール
 
 ソースコードのバージョンは [app/build.gradle.kts](app/build.gradle.kts) の `versionName` を基準とし、README ではバージョン文字列を重複管理しません。ダウンロードと更新内容は [Releases](https://github.com/ColdP/HyperChanger/releases) を参照してください。
 
-今回の更新では、内蔵の強化音楽エンジンとナビアイランド、ロック画面ナビ地図、スーパーアイランドの液体ガラスと横画面左寄せ、ランチャーアイコンのダークモード、コントロールセンター電波バーのカスタマイズを追加・改善しました。詳細は [1.2.5 リリースノート](RELEASE_NOTES_1.2.5.md)を参照してください。以前の内容は [1.2.4](RELEASE_NOTES_1.2.4.md) と [1.2.3](RELEASE_NOTES_1.2.3.md) のリリースノート（簡体字中国語）をご覧ください。
+今回の更新では、スーパーアイランドの液体ガラスと横画面左寄せ、ランチャーアイコンのダークモード、コントロールセンター電波バーのカスタマイズを追加・改善しました。詳細は [1.2.5 リリースノート](RELEASE_NOTES_1.2.5.md)を参照してください。以前の内容は [1.2.4](RELEASE_NOTES_1.2.4.md) と [1.2.3](RELEASE_NOTES_1.2.3.md) のリリースノート（簡体字中国語）をご覧ください。
 
 本プロジェクトはテスト段階にあり、主な対応環境は **HyperOS 4（Android 17）** です。端末、地域、システムビルド、アプリのバージョンによって動作が異なります。インストール可能な最小バージョンを満たしていても、すべての機能が利用できるとは限りません。
 
@@ -83,8 +83,6 @@ HyperChanger は、Xiaomi HyperOS 4 向けのモダンな Xposed モジュール
 - ロック画面編集ページの背景、テンプレート数の上限、ロック画面カプセル、顔認証アイランドを設定できます。高徳地図（AMap）のナビゲーションとカプセルの連携にも対応しています。
 - ロック画面ウィジェット：最大 2 行・計 8 マスのレイアウト（ワイド・縦長版は複数マスを占有）で、世界時計、カウントダウン、メモ、アクティビティリング、ライト、天気、バッテリー、日の出・日の入り、歩数、アラーム、予定、署名画像などを自由に組み合わせられます。並べ替え、時計下端への追従、3D 傾斜時計への追従、倍率・上下位置・色・マテリアルの調整、タップによるライトやマナーモードの切り替えに対応し、音楽カバーや歌詞のロック画面に入ると自動で非表示になり、終了後に復帰します。
 - ロック画面で音楽カバー、ミニプレーヤー、全画面歌詞、コンパクト歌詞を利用できます。レコード風カバーは回転アニメーション、トーンアーム、カスタムカラー、壁紙の保持とぼかしに対応しています。コンパクト歌詞はどのカバースタイルでも表示できます。端末内の歌詞は歌詞ライブラリで管理できます。
-- ロック画面メディアは、クラシックエンジンと内蔵の強化音楽エンジンを切り替えられます。強化エンジンは既定で無効で、タブレットレイアウト、没入型歌詞、音楽ロック画面の自動表示、追加のカバースタイルを提供します。切り替え後はシステム UI の再起動が必要です。
-- 強化エンジンを有効にしたあと、実験的なロック画面ナビ地図をオンにすると、徒歩または自転車ナビ中に高徳地図がロック画面へ地図を投影できます。ナビアイランド設定では、高徳ナビのスーパーアイランド、徒歩・自転車の終了、背面ディスプレイのカードを扱います。
 - ラスター効果のライブ壁紙を設定し、現在のホーム画面とロック画面の壁紙を書き出せます。
 - MP4、MOV、MKV、ZIP の壁紙を取り込み、グループ別の同期、カバー変更、ZIP 書き出し、クラウドからの一括ダウンロードができます。`.tendies` は配色を選び、消灯・ロック・ホームの各状態をオフラインで確認できます。HEIC、HEIF、AVIF レイヤーの初回変換時に約 5.3 MB のデコーダーをダウンロードします。
 - HyperChanger の深度壁紙パックを読み込み、管理、プレビュー、有効化できます。
@@ -342,8 +340,6 @@ HyperChanger/
 |   |-- src/main/jniLibs/    ビルド済み ARM64 libhyperpatch.so
 |   |-- src/main/res/        Android リソース
 |   `-- src/main/resources/  libxposed エントリー、メタデータ、スコープ
-|-- hmc-enhanced/            内蔵の強化音楽エンジン
-|-- hyper-transit/           内蔵のナビアイランド
 |-- languages/example.json   言語パックのテンプレート
 |-- gradle/                  Gradle Wrapper
 |-- README.md                中国語のメイン README
@@ -367,8 +363,6 @@ HyperChanger はコミュニティが開発する実験的なモジュールで�
 この結合した配布物は [GNU AGPL 第3版](LICENSE) に基づき提供されます。HyperChanger の独自ファイルは AGPL-3.0-or-later、新しい HyperMusicCover は AGPL-3.0-only のため、結合した配布物には第3版を適用します。過去の許諾、第三者の権利表記と変更記録は [NOTICE](NOTICE) を参照してください。
 
 - 音楽ロック画面、歌詞、ロック画面カプセルは [HyperMusicCover](https://github.com/zyl6932/HyperMusicCover) の 2026-10-30 ソーススナップショット（AGPL-3.0-only、一部 Apache-2.0 / GPL-3.0）から導入・改変しています。既存の通知センターは元の Apache-2.0 許諾を維持します。ライセンスと変更内容は [NOTICE](NOTICE) を参照してください。
-- 強化音楽エンジンは [HyperMusicCover-Enhanced 1.2.0](https://github.com/Lewewe/HyperMusicCover-Enhanced)（AGPL-3.0-only）を内蔵し、タブレット対応、没入型歌詞、ロック画面ナビ地図を提供します。
-- ナビアイランドは [HyperTransitIsland 0.2.0](https://github.com/Amadeusssssss/HyperTransitIsland)（AGPL-3.0-only）を内蔵し、高徳ナビのスーパーアイランド、徒歩・自転車の終了、背面ディスプレイのカードを提供します。
 - 折りたたみ時のアイランドの輪郭、大小アイランド間の距離、顔認証アイランドの実装は [HyperIsland 3.1.8](https://github.com/1812z/HyperIsland)（Copyright 2026 1812z、MIT）を基にしています。全文は [HyperIsland-MIT.txt](app/src/main/assets/licenses/HyperIsland-MIT.txt) を参照してください。
 - 省電力とバッテリー、動画ツールボックスの温度制限解除に関するコードは [HyperCeiler](https://github.com/ReChronoRain/HyperCeiler)（複数のバージョン · AGPL-3.0 / MIT、Copyright 2023–2026 HyperCeiler Contributions）を参考に移植・調整しています。各ファイルにはそれぞれのライセンスが適用され、今回移植したバッテリーと動画ツールボックスの元ファイルは AGPL-3.0-or-later です。[NOTICE](NOTICE) と上流の MIT 表記 [HyperCeiler-MIT.txt](app/src/main/assets/licenses/HyperCeiler-MIT.txt) を参照してください。
 - システム設定タイトルバーのグラデーションぼかしは [HyperBackground 1.4.5-beta2](https://github.com/Solomonstery/HyperBackground)（MIT）から移植しています。全文は [HyperBackground-MIT.txt](app/src/main/assets/licenses/HyperBackground-MIT.txt) を参照してください。

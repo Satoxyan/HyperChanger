@@ -1752,8 +1752,6 @@ class HyperSystemUiModule : XposedModule() {
         preferences: SharedPreferences,
     ) {
         if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
-        // Enhanced HMCE owns the lock-screen media presentation and the legacy PROBE bridge.
-        if (com.os4.musiccover.EngineGate.isEnhanced(preferences)) return
         if (hyperMusicCoverGestureBridgeInstalled) return
         hyperMusicCoverGestureBridgeInstalled = true
 

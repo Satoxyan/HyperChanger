@@ -38,7 +38,7 @@ HyperChanger 是面向小米 HyperOS 4 的现代 Xposed 模块，通过配套应
 
 当前源码版本以 [app/build.gradle.kts](app/build.gradle.kts) 中的 `versionName` 为准，README 不重复维护版本号。下载版本与更新说明请查看 [Releases](https://github.com/ColdP/HyperChanger/releases)。
 
-本次更新重点包括内置增强音乐引擎与导航岛、锁屏导航地图、超级岛液态玻璃与横屏左移、桌面图标深色模式，以及控制中心信号栏自定义。完整变更见 [1.2.5 发布说明](RELEASE_NOTES_1.2.5.md)。此前版本请查看 [1.2.4 发布说明](RELEASE_NOTES_1.2.4.md)和 [1.2.3 发布说明](RELEASE_NOTES_1.2.3.md)。
+本次更新重点包括超级岛液态玻璃与横屏左移、桌面图标深色模式，以及控制中心信号栏自定义。完整变更见 [1.2.5 发布说明](RELEASE_NOTES_1.2.5.md)。此前版本请查看 [1.2.4 发布说明](RELEASE_NOTES_1.2.4.md)和 [1.2.3 发布说明](RELEASE_NOTES_1.2.3.md)。
 
 项目仍处于测试阶段，主要适配 **HyperOS 4（Android 17）**。设备、地区、系统构建和应用版本的差异均可能影响功能；最低安装版本并不代表所有功能均受支持。
 
@@ -83,8 +83,6 @@ HyperChanger 是面向小米 HyperOS 4 的现代 Xposed 模块，通过配套应
 - 自定义锁屏编辑页背景、模板数量限制、锁屏胶囊及人脸解锁超级岛；提供高德地图导航与锁屏胶囊的联动。
 - 锁屏小组件：最多支持两行、共 8 格布局（宽版和高版组件占用多格），可自由组合世界时钟、倒计时、便签、活动圆环、手电筒、天气、电量、日出日落、步数、闹钟、日程和签名图片等组件；支持排序、跟随时钟底部、跟随 3D 倾斜时钟、调整缩放与垂直位置、自定义颜色与材质，以及点击切换手电筒或铃声模式。进入音乐封面或歌词锁屏时，小组件会自动隐藏，退出后恢复。
 - 音乐锁屏支持封面、迷你播放器、全屏歌词与简略歌词。黑胶唱片封面支持旋转动画、唱臂唱头、自定义颜色与保留壁纸模糊。简略歌词可搭配任意封面样式，本地歌词可在歌词库管理。
-- 锁屏媒体可在经典引擎与内置增强音乐引擎之间切换。增强引擎默认关闭，提供平板布局、沉浸歌词、自动打开音乐锁屏和更多封面样式；切换后需重启系统界面。
-- 开启增强引擎后，可启用实验性锁屏导航地图：步行或骑行导航时由高德将地图投到锁屏。导航岛设置提供高德导航超级岛、步行与骑行退出及背屏卡片。
 - 配置趣味光栅动态壁纸，导出当前桌面与锁屏壁纸。
 - 动态壁纸库支持 MP4、MOV、MKV 和 ZIP，可分组同步、自定义封面、导出 ZIP 或批量下载云端壁纸。导入 `.tendies` 后可离线预览息屏、锁屏和桌面效果，按配色控制显示。首次转换 HEIC、HEIF 或 AVIF 图层需联网下载约 5.3 MB 解码库。
 - 导入、管理、预览和启用 HyperChanger 景深壁纸包。
@@ -343,8 +341,6 @@ HyperChanger/
 |   |-- src/main/jniLibs/    预编译 ARM64 libhyperpatch.so
 |   |-- src/main/res/        Android 资源
 |   `-- src/main/resources/  libxposed 入口、元数据与作用域
-|-- hmc-enhanced/            内置增强音乐引擎
-|-- hyper-transit/           内置导航岛
 |-- languages/example.json   语言包模板
 |-- gradle/                  Gradle Wrapper
 |-- README.md                中文主版
@@ -368,8 +364,6 @@ HyperChanger 是社区开发的实验性模块，与小米无隶属或官方授�
 本组合分发依据 [GNU AGPL 第 3 版](LICENSE) 提供：HyperChanger 原创文件保留 AGPL-3.0-or-later 授权，导入的新版 HyperMusicCover 为 AGPL-3.0-only，组合分发采用第 3 版。历史授权、第三方版权和修改说明见 [NOTICE](NOTICE)。
 
 - 音乐锁屏、歌词与锁屏胶囊更新自 [HyperMusicCover](https://github.com/zyl6932/HyperMusicCover) 2026-10-30 源码快照（AGPL-3.0-only，部分 Apache-2.0 / GPL-3.0）；保留的旧通知中心代码继续适用原 Apache-2.0 授权。授权与修改说明见 [NOTICE](NOTICE)。
-- 增强音乐引擎内置自 [HyperMusicCover-Enhanced 1.2.0](https://github.com/Lewewe/HyperMusicCover-Enhanced)（AGPL-3.0-only），提供平板适配、沉浸歌词与锁屏导航地图等能力。
-- 导航岛内置自 [HyperTransitIsland 0.2.0](https://github.com/Amadeusssssss/HyperTransitIsland)（AGPL-3.0-only），提供高德导航超级岛、步行/骑行退出与背屏卡片。
 - 收起岛平滑轮廓、大小岛间距及人脸解锁岛相关实现适配自 [HyperIsland 3.1.8](https://github.com/1812z/HyperIsland)（Copyright 2026 1812z，MIT）；完整声明见 [HyperIsland-MIT.txt](app/src/main/assets/licenses/HyperIsland-MIT.txt)。
 - 省电与电池、视频工具箱温控去除相关代码参考并适配自 [HyperCeiler](https://github.com/ReChronoRain/HyperCeiler)（多个版本 · AGPL-3.0 / MIT，Copyright 2023–2026 HyperCeiler Contributions）。具体文件遵循各自的许可声明，本次电池与视频工具箱适配源文件为 AGPL-3.0-or-later；详见 [NOTICE](NOTICE)，上游 MIT 声明见 [HyperCeiler-MIT.txt](app/src/main/assets/licenses/HyperCeiler-MIT.txt)。
 - 系统设置标题栏渐变模糊适配自 [HyperBackground 1.4.5-beta2](https://github.com/Solomonstery/HyperBackground)（MIT）；完整声明见 [HyperBackground-MIT.txt](app/src/main/assets/licenses/HyperBackground-MIT.txt)。

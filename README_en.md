@@ -38,7 +38,7 @@ HyperChanger is a modern Xposed module for Xiaomi HyperOS 4. Its companion app c
 
 The source version is defined by `versionName` in [app/build.gradle.kts](app/build.gradle.kts); the README does not duplicate the version string. See [Releases](https://github.com/ColdP/HyperChanger/releases) for downloads and release notes.
 
-This update focuses on the bundled enhanced music engine and navigation island, lock-screen navigation maps, Super Island liquid glass and landscape shift, launcher icon dark mode, and Control Center signal-bar customization. See the complete [1.2.5 release notes](RELEASE_NOTES_1.2.5.md). Earlier notes are available for [1.2.4](RELEASE_NOTES_1.2.4.md) and [1.2.3](RELEASE_NOTES_1.2.3.md) in Simplified Chinese.
+This update focuses on Super Island liquid glass and landscape shift, launcher icon dark mode, and Control Center signal-bar customization. See the complete [1.2.5 release notes](RELEASE_NOTES_1.2.5.md). Earlier notes are available for [1.2.4](RELEASE_NOTES_1.2.4.md) and [1.2.3](RELEASE_NOTES_1.2.3.md) in Simplified Chinese.
 
 The project is still in testing and primarily targets **HyperOS 4 (Android 17)**. Device, region, system build, and app version differences can affect features. Meeting the minimum installation version does not imply full feature support.
 
@@ -83,8 +83,6 @@ The project is still in testing and primarily targets **HyperOS 4 (Android 17)**
 - Configure the lock-screen editor background, template-count limit, lock-screen capsule, and face-unlock island; integrate AMap navigation with the lock-screen capsule.
 - Lock-screen widgets: arrange up to 2 rows and 8 slots (wide and tall variants span multiple slots), combining world clock, countdown, notes, activity rings, flashlight, weather, battery, sunrise/sunset, steps, alarms, schedules, and signature images. Reorder widgets, follow the clock bottom or the 3D tilted clock, adjust scale and vertical position, tune colors and materials, and tap to toggle the flashlight or ringer mode. Widgets automatically hide when entering the music-cover or lyrics lock screen and restore upon exit.
 - Use music covers, a mini player, and full or compact lyrics on the lock screen. The vinyl cover supports record rotation, a tonearm, custom colors, and keeping the wallpaper with blur. Compact lyrics work with any cover style. Manage local lyrics in the lyrics library.
-- Switch lock-screen media between the classic engine and the bundled enhanced music engine. The enhanced engine is off by default and adds tablet layouts, immersive lyrics, automatic music lock-screen entry, and extra cover styles. Restart System UI after switching.
-- After enabling the enhanced engine, turn on the experimental lock-screen navigation map so AMap can cast walking or cycling maps onto the lock screen. Navigation-island settings cover the AMap Super Island, walking and cycling exit, and rear-screen cards.
 - Configure raster-effect live wallpapers and export the current home and lock-screen wallpapers.
 - Import MP4, MOV, MKV or ZIP wallpapers, sync by group, set covers, export ZIP files and batch-download cloud wallpapers. Preview sleep, lock and home states offline and select color variants for imported `.tendies` scenes. HEIC, HEIF and AVIF layers require a 5.3 MB decoder download on first conversion.
 - Import, manage, preview, and activate HyperChanger depth-wallpaper packs.
@@ -342,8 +340,6 @@ HyperChanger/
 |   |-- src/main/jniLibs/    Prebuilt ARM64 libhyperpatch.so
 |   |-- src/main/res/        Android resources
 |   `-- src/main/resources/  libxposed entries, metadata, and scopes
-|-- hmc-enhanced/            Bundled enhanced music engine
-|-- hyper-transit/           Bundled navigation island
 |-- languages/example.json   Language-pack template
 |-- gradle/                  Gradle Wrapper
 |-- README.md                Primary Chinese README
@@ -367,8 +363,6 @@ HyperChanger is an experimental community module with no affiliation with or off
 This combined distribution is provided under [GNU AGPL version 3](LICENSE). Original HyperChanger files retain AGPL-3.0-or-later; the newer HyperMusicCover snapshot is AGPL-3.0-only, so the combined distribution uses version 3. See [NOTICE](NOTICE) for historical grants, third-party notices and modifications.
 
 - Music lockscreen, lyrics and lockscreen capsules are adapted from the 2026-10-30 source snapshot of [HyperMusicCover](https://github.com/zyl6932/HyperMusicCover) (AGPL-3.0-only, with Apache-2.0 / GPL-3.0 portions). Retained legacy notification-center code keeps its original Apache-2.0 grant. See [NOTICE](NOTICE) for licensing and modification details.
-- The enhanced music engine is bundled from [HyperMusicCover-Enhanced 1.2.0](https://github.com/Lewewe/HyperMusicCover-Enhanced) (AGPL-3.0-only) and provides tablet adaptation, immersive lyrics, and the lock-screen navigation map.
-- The navigation island is bundled from [HyperTransitIsland 0.2.0](https://github.com/Amadeusssssss/HyperTransitIsland) (AGPL-3.0-only) and provides the AMap Super Island, walking and cycling exit, and rear-screen cards.
 - Collapsed-island smoothing, large/small island spacing, and face-unlock island implementations are adapted from [HyperIsland 3.1.8](https://github.com/1812z/HyperIsland) (Copyright 2026 1812z, MIT). The full notice is in [HyperIsland-MIT.txt](app/src/main/assets/licenses/HyperIsland-MIT.txt).
 - Power saving and battery features, and video toolbox temperature-limit removal, are adapted with reference to [HyperCeiler](https://github.com/ReChronoRain/HyperCeiler) (multiple versions · AGPL-3.0 / MIT, Copyright 2023–2026 HyperCeiler Contributions). Individual files retain their respective licenses; the battery and video toolbox source files adapted here are AGPL-3.0-or-later. See [NOTICE](NOTICE) and the upstream MIT notice in [HyperCeiler-MIT.txt](app/src/main/assets/licenses/HyperCeiler-MIT.txt).
 - Settings title-bar gradient background blur is adapted from [HyperBackground 1.4.5-beta2](https://github.com/Solomonstery/HyperBackground) (MIT); full notice in [HyperBackground-MIT.txt](app/src/main/assets/licenses/HyperBackground-MIT.txt).
