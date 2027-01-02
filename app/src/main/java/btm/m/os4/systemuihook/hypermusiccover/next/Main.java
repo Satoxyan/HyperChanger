@@ -4105,6 +4105,10 @@ public final class Main {
                     public void onPlaybackStateChanged(PlaybackState state) {
                         LockLyrics.onPlaybackState(state);
                         updateCoverCardPlayback(state);
+                        // Coming out of buffering after a poor-network track change is the point
+                        // the session/network can finally answer for the cover that missed its
+                        // first retry window.
+                        if (sCoverMode) CoverPush.retryMissingArt();
                         MiniPlayerRuntime.refresh();
                     }
 
@@ -4158,6 +4162,7 @@ public final class Main {
         public void run() {
             MediaController w = sWatched;
             updateCoverCardPlayback(w == null ? null : w.getPlaybackState());
+            if (sCoverMode) CoverPush.retryMissingArt();
         }
     };
 
@@ -4308,6 +4313,7 @@ public final class Main {
             return;
         }
         sTrackKey = key;
+        CoverPush.onTrackChanged();
         long ctNow = android.os.SystemClock.uptimeMillis();
         // Still waiting on the artwork for the previous one means this press lands on top of it:
         // same burst, and the clock keeps running from where it started.

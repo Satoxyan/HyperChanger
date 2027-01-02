@@ -1296,6 +1296,8 @@ public final class CoverPush {
         sArtH = art.getHeight();
         sArtLong = Math.max(sArtW, sArtH);
         sArtKey = key;
+        sArtNeedsRetry = false;
+        resetArtRetry();
     }
 
     /** What the wallpaper currently shows, coarsely, so a stale source can be recognised. */
@@ -1359,11 +1361,60 @@ public final class CoverPush {
 
     /** A late artwork update can recover a cover whose initial retry window found no image. */
     private static volatile long sMissingArtRetryAt;
+    /**
+     * The current track's push ended with no confirmed image: either nothing, or only the
+     * previous track's artwork left on screen. Cleared once an image for this track is recorded.
+     */
+    private static volatile boolean sArtNeedsRetry;
+    private static final long ART_RETRY_MIN_MS = 2000L;
+    private static final long ART_RETRY_MAX_MS = 60000L;
+    private static volatile long sArtRetryDelayMs = ART_RETRY_MIN_MS;
+    private static final Runnable sArtRetry = new Runnable() {
+        @Override
+        public void run() {
+            retryMissingArtNow();
+        }
+    };
+
+    static void onTrackChanged() {
+        sArtNeedsRetry = false;
+        resetArtRetry();
+    }
+
+    private static void resetArtRetry() {
+        sArtRetryDelayMs = ART_RETRY_MIN_MS;
+        Main.main().removeCallbacks(sArtRetry);
+    }
+
+    private static void scheduleArtRetry() {
+        if (!Main.sCoverMode) return;
+        long delay = sArtRetryDelayMs;
+        sArtRetryDelayMs = Math.min(delay * 2L, ART_RETRY_MAX_MS);
+        Main.main().removeCallbacks(sArtRetry);
+        Main.main().postDelayed(sArtRetry, delay);
+    }
 
     static void retryMissingArt() {
-        if (!Main.sCoverMode || sArtPrint != 0 || Main.sCtArt == 0L) return;
+        if (!Main.sCoverMode || !sArtNeedsRetry || Main.sCtArt == 0L) return;
         long now = android.os.SystemClock.uptimeMillis();
-        if (now - Main.sCtArt < 750L || now - sMissingArtRetryAt < 5000L) return;
+        if (now - Main.sCtArt < 750L) {
+            Main.main().removeCallbacks(sArtRetry);
+            Main.main().postDelayed(sArtRetry, 750L - (now - Main.sCtArt));
+            return;
+        }
+        if (now - sMissingArtRetryAt < 5000L) return;
+        retryMissingArtNow();
+    }
+
+    private static void retryMissingArtNow() {
+        if (!Main.sCoverMode || !sArtNeedsRetry || Main.sCtArt == 0L) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        if (now - Main.sCtArt < 750L) {
+            Main.main().removeCallbacks(sArtRetry);
+            Main.main().postDelayed(sArtRetry, 750L - (now - Main.sCtArt));
+            return;
+        }
+        Main.main().removeCallbacks(sArtRetry);
         sMissingArtRetryAt = now;
         Xp.log(Main.TAG + "cover art still missing; retrying after media update");
         pushArtAsync(true, true);
@@ -1540,6 +1591,8 @@ public final class CoverPush {
             sArtH = 0;
             sArtLong = 0;
             sArtKey = "";
+            sArtNeedsRetry = false;
+            resetArtRetry();
             // An immersive page fading in over the cover: the cover stays until the page covers
             // it, or the wallpaper shows through between the two. A push that comes in the
             // meantime - a tap back into cover mode - supersedes this one, and the cover never
@@ -1654,8 +1707,17 @@ public final class CoverPush {
                     return;
                 }
                 if (stale) {
-                    // The next track off the same album really does have the same cover.
+                    // The next track off the same album really does have the same cover. A card
+                    // thumbnail with that print can also still be the previous track lagging
+                    // behind the session, so keep that one eligible for a later retry.
                     Xp.log(Main.TAG + "same artwork as the last track, wallpaper left alone");
+                    Main.sCtArt = android.os.SystemClock.uptimeMillis();
+                    if (sessionBits[0] == 1) {
+                        recordArtPushed(art, print, Main.sTrackKey);
+                    } else {
+                        sArtNeedsRetry = true;
+                        scheduleArtRetry();
+                    }
                     return;
                 }
                 if (worse) {
@@ -1665,12 +1727,19 @@ public final class CoverPush {
                     Xp.log(Main.TAG + "art " + art.getWidth() + "x" + art.getHeight()
                             + " is smaller than the " + sArtW + "x" + sArtH
                             + " already up for this track, wallpaper left alone");
+                    sArtNeedsRetry = false;
+                    resetArtRetry();
+                    Main.sCtArt = android.os.SystemClock.uptimeMillis();
                     return;
                 }
                 // Only when something is really going out. A push with no art leaves the
                 // wallpaper showing what it already showed, and recording 0 here would claim it
                 // was empty and disarm the stale-art check on the next track change.
                 if (art != null) recordArtPushed(art, print, Main.sTrackKey);
+                else {
+                    sArtNeedsRetry = true;
+                    scheduleArtRetry();
+                }
                 Main.sCtTries = attempt + 1;
                 Main.sCtArt = android.os.SystemClock.uptimeMillis();
                 pushArtToWallpaper(ctx, true, art);
