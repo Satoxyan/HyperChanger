@@ -5101,6 +5101,23 @@ class HyperSystemUiModule : XposedModule() {
         return applyExpandedVolumeGlass(view)
     }
 
+    private fun applyVolumeRingerActiveWhite(helper: Any, view: View) {
+        synchronized(volumeExpandedMaterialApplied) { volumeExpandedMaterialApplied.remove(view) }
+        runCatching {
+            View::class.java.getMethod("setMiViewMaterialType", Int::class.javaPrimitiveType).invoke(view, 0)
+        }
+        runCatching {
+            Class.forName(MI_BLUR_COMPAT_CLASS, false, view.javaClass.classLoader).methods.firstOrNull {
+                it.name == "setMiViewBlurModeCompat" && it.parameterCount == 2 &&
+                    it.parameterTypes[0] == View::class.java &&
+                    it.parameterTypes[1] == Int::class.javaPrimitiveType
+            }?.invoke(null, view, 0)
+        }
+        runCatching {
+            helper.javaClass.getDeclaredMethod("applyDefaultMaterial").apply { isAccessible = true }.invoke(helper)
+        }
+    }
+
     private fun applyExpandedVolumeBlur(view: View, radius: Int, smallRadius: Int, largeRadius: Int) {
         val classLoader = view.javaClass.classLoader
         runCatching {
@@ -12952,16 +12969,29 @@ class HyperSystemUiModule : XposedModule() {
                 }
             }
             "com.android.systemui.miui.volume.MiuiRingerModeLayout\$RingerButtonHelper" -> {
-                targetClass.declaredMethods.filter { it.name == "applyExpandedStyle" && it.parameterCount == 0 }.forEach { method ->
-                    hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
-                        .setId("volume-panel-expanded-ringer").intercept { chain ->
-                            val result = chain.proceed()
-                            val standard = readField(chain.thisObject, "mStandardView") as? View
-                            if (standard != null && expandedVolumeGlassActive(standard)) {
-                                applyExpandedVolumeGlass(standard)
+                listOf(
+                    "applyExpandedStyle" to "volume-panel-expanded-ringer",
+                    "applyCollapsedStyle" to "volume-panel-collapsed-ringer",
+                ).forEach { (name, id) ->
+                    targetClass.declaredMethods.filter { it.name == name && it.parameterCount == 0 }.forEach { method ->
+                        hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
+                            .setId(id).intercept { chain ->
+                                val result = chain.proceed()
+                                val helper = chain.thisObject
+                                val standard = readField(helper, "mStandardView") as? View
+                                if (standard != null &&
+                                    volumeGlobalGlassSelected() &&
+                                    softGlassRuntime?.settings?.enabled == true
+                                ) {
+                                    if (readField(helper, "mState") == true) {
+                                        applyVolumeRingerActiveWhite(helper, standard)
+                                    } else if (expandedVolumeGlassActive(standard)) {
+                                        applyExpandedVolumeGlass(standard)
+                                    }
+                                }
+                                result
                             }
-                            result
-                        }
+                    }
                 }
             }
             "com.android.systemui.miui.volume.MiuiVolumeSeekBar" -> {
